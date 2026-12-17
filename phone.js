@@ -13,7 +13,7 @@
   ];
   const locked = u => new Set(Object.values(u.loans || {}).filter(l => l.kind === 'pledge').map(l => l.asset));
   const dur = ms => { const m = Math.round(Math.abs(ms) / 60000); if (m < 60) return m + ' мин'; const h = Math.floor(m / 60); return h < 24 ? h + ' ч ' + (m % 60) + ' мин' : Math.floor(h / 24) + ' дн ' + (h % 24) + ' ч'; };
-  const imgBox = a => `<div class="aimg"><span>${a.emoji}</span><img src="images/${a.id}.webp" alt="" onerror="this.remove()"></div>`;
+  const imgBox = a => `<div class="aimg"><span>${a.emoji}</span><img src="${a.id}.webp" alt="" onerror="this.remove()"></div>`;
 
   let sig = '';
   Phone.toggle = function () { open = !open; el().hidden = !open; document.body.classList.toggle('phone-open', open); sig = ''; if (open) render(); else stopJob(); };
