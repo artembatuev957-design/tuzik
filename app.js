@@ -60,6 +60,7 @@
     if ((u.cash || 0) + amount < 0) return false;
     u.cash = Math.round(((u.cash || 0) + amount) * 100) / 100;
   });
+  App.jailed = u => !!(u && u.jail && u.jail.until > serverNow());
   App.sms = (text, from) => DB.push('users/' + S.uid + '/sms', { from: from || 'Туз-Банк', text, ts: Date.now(), read: false });
   App.userRef = uid => 'users/' + uid;
 
@@ -108,6 +109,9 @@
         await App.addCash(item.amount);
         await App.sms(`${item.fromNick} перевёл(а) вам ${fmt(item.amount)}${item.comment ? ' — «' + item.comment + '»' : ''}`, item.fromNick);
         App.toast(`💸 Перевод от ${item.fromNick}: ${fmt(item.amount)}`, 'good');
+      } else if (item.type === 'bailed') {
+        await App.sms(`${item.fromNick} выкупил(а) вас из тюрьмы!`, item.fromNick);
+        App.toast('🔓 Друг вас выкупил из тюрьмы!', 'good');
       } else if (item.type === 'event' && item.ev) {
         await applyEvent(item.ev);
       }
@@ -121,6 +125,13 @@
     DB.set('users/' + S.uid + '/seen', now);
     const dt = Math.min(65000, now - (S.lastTick || now));
     S.lastTick = now;
+    if (S.user.jail) {                                   // тюрьма: ни событий, ни банковских проверок
+      if (!App.jailed(S.user)) {
+        const r = await App.mutateUser(c => { if (!c.jail || c.jail.until > serverNow()) return false; delete c.jail; });
+        if (r.ok) { App.sms('Срок отбыт. Вы вышли на свободу, счёт разблокирован.', 'Тюрьма'); App.toast('🔓 Вы на свободе!', 'good'); }
+      }
+      return;
+    }
     S.eventClock = (S.eventClock || 0) + dt;
     bankCheck(now);
     if (S.eventClock >= L.CFG.EVENT_EVERY) {

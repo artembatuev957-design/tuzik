@@ -23,7 +23,7 @@
   Phone.go = a => { app = a; ctx.job = null; stopJob(); if (!open) { open = true; el().hidden = false; document.body.classList.add('phone-open'); } render(); };
   Phone.onUser = function () {
     const u = U(); if (!open || !u) return;
-    const s = JSON.stringify([u.cash, u.deposit, u.assets, u.loans, u.alarm, u.hideBought, u.hideOn, App.S.sms.length, App.S.sms.filter(m => !m.read).length]);
+    const s = JSON.stringify([u.cash, u.deposit, u.assets, u.loans, u.alarm, u.hideBought, u.hideOn, u.jail && u.jail.until, App.S.sms.length, App.S.sms.filter(m => !m.read).length]);
     if (s === sig) return;            // служебные обновления (seen и т.п.) экран не трогают
     sig = s;
     const b = $('#ph-bal'); if (b) b.textContent = fmt(u.cash || 0) + (u.deposit ? ' · 🏦 ' + fmt(u.deposit) : '');
@@ -33,16 +33,21 @@
     render();
   };
 
+  const jailLeft = u => App.jailed(u) ? `<div class="muted small" style="margin-top:6px">До освобождения: ${dur(u.jail.until - serverNow())}. Друг может выкупить вас за ${fmt(L.CFG.BAIL)}.</div>` : '';
   function frame(title, body) {
     const unread = App.S.sms.filter(m => !m.read).length;
     return `<div class="ph-frame"><div class="ph-notch"></div>
       <div class="ph-status"><span>${new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</span><span id="ph-bal">${fmt(U().cash || 0)}${U().deposit ? ' · 🏦 ' + fmt(U().deposit) : ''}</span></div>
       <div class="ph-bar">${app ? '<button data-p="home">‹</button>' : ''}<b>${title}</b><button data-p="close">✕</button></div>
-      <div class="ph-body">${body}</div></div>`;
+      ${App.jailed(U()) ? '<div class="ph-jail">🔒 Тюрьма · счёт заблокирован</div>' : ''}<div class="ph-body">${body}</div></div>`;
   }
 
   function render() {
     const u = U(); if (!u || !open) return;
+    if (App.jailed(u) && ['bank', 'assets', 'slots', 'lottery', 'shop'].includes(app)) {
+      el().innerHTML = frame(APPS.find(a => a[0] === app)[2], `<div class="p-card center jailcard"><h4>🔒 Недоступно</h4><div>Вы в тюрьме. Банковский счёт заблокирован, остались только наличные. Их можно тратить в блэкджеке и рулетке.</div>${jailLeft(u)}</div>`);
+      return;
+    }
     const fn = { bank, assets, slots, lottery, transfer, job, shop, sms, settings, dev: u2 => window.Dev.view(u2) }[app];
     if (!app) {
       const unread = App.S.sms.filter(m => !m.read).length;
@@ -155,6 +160,14 @@
 
   /* ---------- Переводы ---------- */
   function transfer(u) {
+    const jl = App.jailed(u);
+    const bail = `<div class="p-card"><h4>🔓 Выкупить друга из тюрьмы</h4>
+      <label>Ник<input id="bl-nick" list="friends" placeholder="ник друга"></label>
+      <button class="btn gold big" data-p="bail" ${jl ? 'disabled' : ''}>Выкупить за ${fmt(L.CFG.BAIL)}</button></div>`;
+    if (jl) return `<div class="p-card center jailcard"><h4>🔒 Отправлять нельзя</h4><div>Из тюрьмы переводы отправлять нельзя. Получать деньги можно: друзья могут вам их перевести.</div>${jailLeft(u)}</div>`;
+    return bail0(u) + bail;
+  }
+  function bail0(u) {
     return `<div class="p-card"><h4>Перевод другу</h4>
       <label>Ник получателя<input id="tr-nick" list="friends" placeholder="ник друга" value="${esc(ctx.trNick || '')}"></label>
       <datalist id="friends">${(ctx.friends || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
@@ -167,6 +180,7 @@
     if (busy) return;
     const nick = $('#tr-nick').value.trim(), amt = Math.floor(+$('#tr-amt').value), com = $('#tr-com').value.trim().slice(0, 40);
     if (!nick || !(amt >= 1)) return App.toast('Введите ник и сумму', 'bad');
+    if (App.jailed(U())) return App.toast('Из тюрьмы переводить нельзя', 'bad');
     busy = true;
     try {
       const to = await DB.get('nicks/' + nickKey(nick));
@@ -183,6 +197,27 @@
     busy = false; render();
   }
 
+  async function bail() {
+    if (busy || App.jailed(U())) return;
+    const nick = ($('#bl-nick') || {}).value.trim(); if (!nick) return App.toast('Введите ник', 'bad');
+    busy = true;
+    try {
+      const to = await DB.get('nicks/' + nickKey(nick));
+      if (!to) throw new Error('Игрок «' + nick + '» не найден');
+      if (to === App.S.uid) throw new Error('Себя выкупить нельзя');
+      const jail = await DB.get('users/' + to + '/jail');
+      if (!jail || jail.until <= serverNow()) throw new Error(nick + ' не в тюрьме');
+      const ok = await App.addCash(-L.CFG.BAIL);
+      if (!ok.ok) throw new Error('Нужно ' + fmt(L.CFG.BAIL) + ' наличными');
+      const r = await DB.tx('users/' + to + '/jail', cur => cur ? null : undefined);
+      if (!r.committed) { await App.addCash(L.CFG.BAIL); throw new Error(nick + ' уже на свободе'); }
+      await DB.push('users/' + to + '/inbox', { type: 'bailed', fromNick: U().nick, ts: Date.now() });
+      App.sms(`Вы выкупили ${nick} из тюрьмы за ${fmt(L.CFG.BAIL)}`, 'Переводы');
+      App.toast(`🔓 ${nick} на свободе!`, 'good');
+    } catch (e) { App.toast(e.message, 'bad'); }
+    busy = false; render();
+  }
+
   /* ---------- Подработка: 3 мини-игры, доступны всегда (деньги не важны) ---------- */
   const cdLeft = (u, id) => Math.max(0, (L.CFG.JOB_COOLDOWN[id] || 0) - (serverNow() - ((u.jobAt || {})[id] || 0)));
   const mins = ms => Math.max(1, Math.ceil(ms / 60000)) + ' мин';
@@ -191,16 +226,18 @@
     if (ctx.job) return jobGame(ctx.job);
     const res = ctx.jobResult;
     return (res ? `<div class="p-card center"><h4>${esc(res.title)}</h4><div>${esc(res.text)}</div></div>` : '')
-      + L.JOBS.map(x => { const left = cdLeft(u, x.id); return `<div class="p-card"><div class="row"><b>${x.emoji} ${x.name}</b><span class="tag ${x.id === 'safe' ? 'red' : x.id === 'memory' ? 'gold' : ''}">${x.level}</span></div>
+      + (App.jailed(u) ? `<div class="p-card jailcard"><b>🔒 Вы в тюрьме.</b> ${jailLeft(u)}</div>` : '')
+      + L.JOBS.filter(x => !!x.jail === App.jailed(u)).map(x => { const left = cdLeft(u, x.id); return `<div class="p-card${x.dark ? ' dark' : ''}"><div class="row"><b>${x.emoji} ${x.name}</b><span class="tag ${x.dark ? 'dk' : x.id === 'safe' ? 'red' : x.id === 'memory' ? 'gold' : ''}">${x.level}</span></div>
         <div class="muted small">${x.desc}</div>
         <div class="row gap"><span>до <b>${fmt(x.max)}</b></span><button class="btn small gold" data-p="jstart" data-id="${x.id}" ${left ? 'disabled' : ''}>${left ? 'Отдых ' + mins(left) : 'Начать'}</button></div></div>`; }).join('')
-      + `<div class="muted small">Работать можно в любой момент, даже с деньгами. Чем сложнее работа, тем больше платят, но не более ${fmt(L.CFG.JOB_MAX)} за смену.</div>`;
+      + (App.jailed(u) ? `<div class="muted small">В тюрьме доступна только эта работа, платят совсем немного.</div>` : `<div class="muted small">Работать можно в любой момент, даже с деньгами. Чем сложнее работа, тем больше платят, но не более ${fmt(L.CFG.JOB_MAX)} за смену. «Чёрная темка» платит больше, но это риск.</div>`);
   }
 
   function jobGame(j) {
-    if (j.type === 'wagon') return `<div class="p-card center"><h4>📦 Разгрузка вагонов</h4>
-      <div class="job-info">Осталось: <b id="job-t">${j.left}</b> с · Заработано: <b id="job-s">${fmt(L.wagonPay(j.score))}</b></div>
-      <div class="job-grid">${Array.from({ length: 9 }, (_, i) => `<button class="jc" id="jc${i}" data-p="jhit" data-i="${i}">📦</button>`).join('')}</div>
+    if (j.type === 'dealer') return dealerView(j);
+    if (j.type === 'wagon') return `<div class="p-card center"><h4>${j.kind === 'prison' ? '🧵 Тюремная швейка' : '📦 Разгрузка вагонов'}</h4>
+      <div class="job-info">Осталось: <b id="job-t">${j.left}</b> с · Заработано: <b id="job-s">${fmt(wPay(j))}</b></div>
+      <div class="job-grid">${Array.from({ length: 9 }, (_, i) => `<button class="jc" id="jc${i}" data-p="jhit" data-i="${i}">${j.kind === 'prison' ? '🧵' : '📦'}</button>`).join('')}</div>
       <button class="btn small ghost" data-p="jquit">Закончить смену</button></div>`;
     if (j.type === 'memory') return `<div class="p-card center"><h4>🧠 Курьер-запоминалка</h4>
       <div class="job-info">Уровень <b>${j.done + 1}</b> из 12 · заработано <b>${fmt(L.memoryPay(j.done))}</b></div>
@@ -222,17 +259,93 @@
       <button class="btn small ghost" data-p="jquit">Сдаться</button></div>`;
   }
 
+  const wPay = j => (j.kind === 'prison' ? L.prisonPay : L.wagonPay)(j.score);
+
+  /* ЧЁРНАЯ ТЕМКА: кладмен. Камеры показываются пару секунд, потом гаснут — прячем посылку туда, где камеры не было */
+  function dealerView(j) {
+    const earn = L.dealerPay(j.ok);
+    if (j.phase === 'caught') return `<div class="p-card center dark"><h4>🚔 Вас остановил патруль!</h4>
+      <div>В кармане ${fmt(earn)}. Мент смотрит на вас…</div>
+      <button class="btn gold big" data-p="d-bribe">Дать взятку ${fmt(L.bribeSum(earn))}</button>
+      <div class="muted small">Возьмёт — оставите себе ${fmt(earn - L.bribeSum(earn))}. Но мент может оказаться честным (${Math.round(L.CFG.COP_HONEST * 100)}%): тогда тюрьма и деньги изымут.</div>
+      <button class="btn small ghost" data-p="d-jail">Не платить и сдаться</button></div>`;
+    const cell = i => {
+      const cam = j.cams.includes(i), tap = j.picked === i;
+      const show = j.phase === 'show' || j.phase === 'reveal';
+      return `<button class="dl ${show && cam ? 'cam' : ''} ${j.phase === 'reveal' && tap ? (cam ? 'bad' : 'good') : ''}" data-p="d-pick" data-i="${i}" ${j.phase !== 'pick' ? 'disabled' : ''}>${show && cam ? '📹' : j.phase === 'reveal' && tap ? '📦' : ''}</button>`;
+    };
+    const msg = j.phase === 'show' ? 'Запоминайте, где камеры…' : j.phase === 'pick' ? `Прячьте посылку! <b id="job-t">${j.left}</b> с` : j.msg;
+    return `<div class="p-card center dark"><h4>🕶️ Кладмен</h4>
+      <div class="job-info">Посылка <b>${Math.min(j.round + 1, L.CFG.DEALER_PACKS)}</b> из ${L.CFG.DEALER_PACKS} · спрятано <b>${j.ok}</b> · в кармане <b>${fmt(earn)}</b></div>
+      <div class="slot-msg">${msg}</div>
+      <div class="dl-grid">${Array.from({ length: 16 }, (_, i) => cell(i)).join('')}</div>
+      <button class="btn small ghost" data-p="jquit">Уйти с ${fmt(earn)}</button></div>`;
+  }
+  function dealerStart() { ctx.job = { type: 'dealer', round: 0, ok: 0, cams: [], phase: 'show', timers: [], msg: '' }; dealerRound(); }
+  function dealerRound() {
+    const j = ctx.job; if (!j) return;
+    const all = Array.from({ length: 16 }, (_, i) => i);
+    for (let i = all.length - 1; i > 0; i--) { const k = L.ri(i + 1); [all[i], all[k]] = [all[k], all[i]]; }
+    j.cams = all.slice(0, L.dealerCams(j.round)); j.phase = 'show'; j.picked = -1; render();
+    j.timers.push(setTimeout(() => {
+      if (ctx.job !== j) return;
+      j.phase = 'pick'; j.left = 6; render();
+      clearInterval(jobTimer);
+      jobTimer = setInterval(() => {
+        if (ctx.job !== j || j.phase !== 'pick') return clearInterval(jobTimer);
+        j.left--; const t = $('#job-t'); if (t) t.textContent = j.left;
+        if (j.left <= 0) { clearInterval(jobTimer); dealerResult(-1); }
+      }, 1000);
+    }, 2400));
+  }
+  function dealerPick(i) { const j = ctx.job; if (j && j.type === 'dealer' && j.phase === 'pick') { clearInterval(jobTimer); dealerResult(i); } }
+  function dealerResult(i) {
+    const j = ctx.job; if (!j) return;
+    const good = i >= 0 && !j.cams.includes(i);
+    j.picked = i; j.phase = 'reveal'; if (good) j.ok++;
+    j.msg = i < 0 ? '⏱ Не успели, посылку не спрятали' : good ? '✅ Спрятано чисто' : '📹 Камера! Посылка потеряна';
+    j.round++; render();
+    j.timers.push(setTimeout(() => { if (ctx.job !== j) return; if (j.round >= L.CFG.DEALER_PACKS) dealerEnd(); else dealerRound(); }, 1400));
+  }
+  async function dealerEnd() {
+    const j = ctx.job; if (!j) return;
+    stopJob();
+    const earn = L.dealerPay(j.ok);
+    if (!earn) { ctx.job = null; ctx.jobResult = { title: 'Пустая смена', text: 'Ни одной посылки не спрятали. Зато и мент не заметил.' }; return render(); }
+    if (L.dealerCaught()) { j.phase = 'caught'; j.earn = earn; return render(); }
+    ctx.job = null; await App.addCash(earn); App.toast(`Смена окончена: +${fmt(earn)}`, 'good');
+    ctx.jobResult = { title: `Чисто сработали: +${fmt(earn)}`, text: 'Патруль вас не заметил.' };
+    render();
+  }
+  async function dealerBribe() {
+    const j = ctx.job; if (!j || j.phase !== 'caught' || busy) return; busy = true;
+    const earn = j.earn; ctx.job = null;
+    if (L.bribeTaken()) {
+      const keep = earn - L.bribeSum(earn); await App.addCash(keep); App.toast(`Откупились: +${fmt(keep)}`, 'good');
+      ctx.jobResult = { title: `Откупились: +${fmt(keep)}`, text: `Мент взял ${fmt(L.bribeSum(earn))} и сделал вид, что ничего не видел.` };
+    } else await goJail('Мент оказался честным и взятку не взял. Деньги изъяли, вас забрали.');
+    busy = false; render();
+  }
+  async function dealerJail() { const j = ctx.job; if (!j || j.phase !== 'caught' || busy) return; busy = true; ctx.job = null; await goJail('Вы сдались. Деньги изъяли, вас забрали.'); busy = false; render(); }
+  async function goJail(text) {
+    await App.mutateUser(c => { c.jail = { until: serverNow() + L.CFG.PRISON_TIME, ts: serverNow() }; });
+    App.sms(`Вас арестовали. Срок: ${Math.round(L.CFG.PRISON_TIME / 60000)} мин. Выкуп друзьями: ${fmt(L.CFG.BAIL)}.`, 'Полиция');
+    ctx.jobResult = { title: '🚔 Вы в тюрьме', text };
+    App.modal(`<div class="event bad"><div class="event-title">🚔 ТЮРЬМА</div><p>${esc(text)} Счёт заблокирован, тратить наличные можно только в блэкджеке и рулетке.</p></div>`, { cls: 'event-modal' });
+  }
+
   function stopJob() { clearInterval(jobTimer); jobTimer = null; if (ctx.job && ctx.job.timers) ctx.job.timers.forEach(clearTimeout); }
 
   async function jobStart(id) {
-    if (busy || !L.JOBS.find(x => x.id === id)) return;
+    const jb = L.JOBS.find(x => x.id === id);
+    if (busy || !jb || !!jb.jail !== App.jailed(U())) return;
     const cd = L.CFG.JOB_COOLDOWN[id] || 0;
     if (cd) {
       const r = await App.mutateUser(c => { const at = (c.jobAt || {})[id] || 0; if (serverNow() - at < cd) return false; c.jobAt = c.jobAt || {}; c.jobAt[id] = serverNow(); });
       if (!r.ok) { render(); return App.toast('Вы ещё отдыхаете после прошлой смены', 'bad'); }
     }
     ctx.jobResult = null;
-    if (id === 'wagon') wagonStart(); else if (id === 'memory') memStart(); else { ctx.job = { type: 'safe', secret: L.safeCode(), tries: [], timers: [] }; render(); }
+    if (id === 'wagon' || id === 'prison') wagonStart(id); else if (id === 'dealer') dealerStart(); else if (id === 'memory') memStart(); else { ctx.job = { type: 'safe', secret: L.safeCode(), tries: [], timers: [] }; render(); }
   }
 
   async function jobFinish(pay, title, text) {
@@ -244,8 +357,8 @@
   }
 
   /* лёгкая: ящики */
-  function wagonStart() {
-    ctx.job = { type: 'wagon', left: 20, score: 0, cur: -1, timers: [] };
+  function wagonStart(kind) {
+    ctx.job = { type: 'wagon', kind, left: 20, score: 0, cur: -1, timers: [] };
     render();
     const mark = () => { document.querySelectorAll('.jc').forEach(b => b.classList.remove('on')); const i = L.ri(9); ctx.job.cur = i; const b = $('#jc' + i); if (b) b.classList.add('on'); };
     mark(); let ticks = 0; clearInterval(jobTimer);
@@ -253,7 +366,7 @@
       if (!ctx.job || ctx.job.type !== 'wagon') return stopJob();
       ticks++;
       if (ticks % 4 === 0) { ctx.job.left--; const t = $('#job-t'); if (t) t.textContent = ctx.job.left; }
-      if (ctx.job.left <= 0) return jobFinish(L.wagonPay(ctx.job.score), 'Смена окончена', `Разгружено ящиков: ${ctx.job.score}`);
+      if (ctx.job.left <= 0) return jobFinish(wPay(ctx.job), 'Смена окончена', `${ctx.job.kind === 'prison' ? 'Сшито' : 'Разгружено ящиков'}: ${ctx.job.score}`);
       if (ticks % 3 === 0) mark();
     }, 250);
   }
@@ -261,7 +374,7 @@
     const j = ctx.job; if (!j || j.type !== 'wagon' || j.cur !== i) return;
     j.score++; j.cur = -1;
     const b = $('#jc' + i); if (b) b.classList.remove('on');
-    const s = $('#job-s'); if (s) s.textContent = fmt(L.wagonPay(j.score));
+    const s = $('#job-s'); if (s) s.textContent = fmt(wPay(j));
   }
 
   /* средняя: цепочка цветов */
@@ -298,7 +411,8 @@
   }
   function jobQuit() {
     const j = ctx.job; if (!j) return;
-    const pay = j.type === 'wagon' ? L.wagonPay(j.score) : j.type === 'memory' ? L.memoryPay(j.done) : 0;
+    if (j.type === 'dealer') { if (j.phase === 'caught') return; stopJob(); j.round = L.CFG.DEALER_PACKS; return dealerEnd(); }
+    const pay = j.type === 'wagon' ? wPay(j) : j.type === 'memory' ? L.memoryPay(j.done) : 0;
     jobFinish(pay, 'Смена закончена', j.type === 'safe' ? `Вы сдались. Код был ${j.secret}` : 'Вы ушли с работы.');
   }
 
@@ -411,6 +525,10 @@
       case 'scratch': if (ctx.ticket) { ctx.ticket.open[+d.i] = true; render(); } return;
       case 'send': return send();
       case 'jstart': return jobStart(d.id);
+      case 'bail': return bail();
+      case 'd-pick': return dealerPick(+d.i);
+      case 'd-bribe': return dealerBribe();
+      case 'd-jail': return dealerJail();
       case 'jhit': return jobHit(+d.i);
       case 'mpad': return memPad(+d.i);
       case 'safe-try': return safeTry();

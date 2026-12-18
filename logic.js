@@ -35,7 +35,13 @@
     EVENT_EVERY: 30 * 60 * 1000,   // раз в 30 минут онлайна
     EVENT_CHANCE: 0.35,
     JOB_MAX: 5000,                 // потолок заработка за одну смену
-    JOB_COOLDOWN: { wagon: 0, memory: 3 * 60000, safe: 10 * 60000 }  // отдых между сменами, мс
+    JOB_COOLDOWN: { wagon: 0, memory: 3 * 60000, safe: 10 * 60000, dealer: 30 * 60000, prison: 60000 },  // отдых между сменами, мс
+    DEALER_PACKS: 5, DEALER_PER: 20000,   // «чёрная темка»: 5 посылок по $20 000 = до $100 000
+    COP_CATCH: 0.5,                       // шанс, что остановит патруль
+    COP_HONEST: 0.3,                      // шанс, что мент честный и взятку не возьмёт
+    BRIBE_PCT: 0.6,                       // взятка — 60% заработка
+    PRISON_TIME: 30 * 60000,              // срок (мс)
+    BAIL: 50000                           // выкуп друга из тюрьмы
   };
 
   /* ---------- карты ---------- */
@@ -209,8 +215,18 @@
     { id: 'memory', emoji: '🧠', name: 'Курьер-запоминалка', level: 'Средняя', max: 1500,
       desc: 'Запомните и повторите цепочку цветов. 12 уровней, $125 за каждый пройденный.' },
     { id: 'safe', emoji: '🔐', name: 'Взлом сейфа', level: 'Сложная', max: 5000,
-      desc: 'Угадайте код из 4 разных цифр за 8 попыток. Чем быстрее, тем больше платят.' }
+      desc: 'Угадайте код из 4 разных цифр за 8 попыток. Чем быстрее, тем больше платят.' },
+    { id: 'dealer', emoji: '🕶️', name: 'Кладмен', level: 'Чёрная темка', max: 100000, dark: true,
+      desc: 'Ночью спрячьте 5 посылок там, где нет камер. $20 000 за каждую. Но на выходе вас может ждать патруль (50%).' },
+    { id: 'prison', emoji: '🧵', name: 'Тюремная швейка', level: 'Зона', max: 40, jail: true,
+      desc: '20 секунд жмите на подсвеченные катушки. $2 за каждую.' }
   ];
+  L.prisonPay = hits => Math.min(40, Math.max(0, Math.floor(hits * 2)));
+  L.dealerPay = n => Math.min(L.CFG.DEALER_PACKS, Math.max(0, n)) * L.CFG.DEALER_PER;
+  L.dealerCams = round => 5 + round;                  // камер на поле 4×4: 5,6,7,8,9
+  L.dealerCaught = () => rnd() < L.CFG.COP_CATCH;
+  L.bribeTaken = () => rnd() >= L.CFG.COP_HONEST;
+  L.bribeSum = earn => Math.round(earn * L.CFG.BRIBE_PCT);
   const capJob = v => Math.min(L.CFG.JOB_MAX, Math.max(0, Math.floor(v)));
   L.wagonPay = hits => Math.min(150, capJob(hits * 5));
   L.memoryPay = levels => Math.min(1500, capJob(levels * 125));

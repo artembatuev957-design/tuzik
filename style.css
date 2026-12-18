@@ -234,3 +234,14 @@ html{background:#07140f}
 .pat.shake{animation:shk .35s}.pat.shake .pdot.on i{background:var(--red);box-shadow:0 0 14px var(--red)}.pat.shake .pat-svg polyline{stroke:var(--red)}
 @keyframes shk{20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
 .pat-msg{min-height:22px;color:var(--red);margin:6px 0}
+/* чёрная темка и тюрьма */
+.p-card.dark{background:linear-gradient(160deg,#0b0b10,#1a0d1f);border:1px solid #6b1f3a;box-shadow:0 0 14px #6b1f3a66 inset}
+.p-card.dark h4,.p-card.dark b{color:#e0457b}
+.tag.dk{background:#000;color:#e0457b;border:1px solid #6b1f3a}
+.dl-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px auto;max-width:240px}
+.dl{aspect-ratio:1;border-radius:8px;border:1px solid #2a2438;background:#08080c;font-size:22px;padding:0;display:grid;place-items:center}
+.dl:not(:disabled):active{background:#1d1630}
+.dl.cam{background:#3a0f1c;border-color:#e0457b}
+.dl.good{background:#10381f;border-color:#3fc274}.dl.bad{box-shadow:0 0 0 2px #e0457b}
+.jailcard{border-color:#8a8f99;background:#161a1c}
+.ph-jail{background:#2b2f33;color:#cfd4da;text-align:center;font-size:12px;padding:3px}
