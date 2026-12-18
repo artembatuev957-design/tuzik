@@ -224,6 +224,8 @@
     for (let i = 0; i < 4; i++) { if (guess[i] === secret[i]) bulls++; else if (secret.includes(guess[i])) cows++; }
     return { bulls, cows };
   };
+  /* по каждой позиции: 'g' — цифра на своём месте, 'y' — есть в коде, но не здесь, 'n' — в коде нет */
+  L.safeDigits = (secret, guess) => guess.split('').map((d, i) => d === secret[i] ? 'g' : secret.includes(d) ? 'y' : 'n');
   /* открыл с N-й попытки из 8: 1-я = $5000, 8-я = $650 */
   L.safePay = attempt => capJob(Math.round(5000 * (9 - attempt) / 8 / 50) * 50);
 

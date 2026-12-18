@@ -203,9 +203,17 @@
       <div class="slot-msg">${j.phase === 'show' ? 'Запоминайте…' : j.phase === 'input' ? 'Повторите цепочку' : '✔ Верно! Следующий уровень…'}</div>
       <div class="mem-grid">${[0, 1, 2, 3].map(i => `<button class="mp mp${i}" id="mp${i}" data-p="mpad" data-i="${i}"></button>`).join('')}</div>
       <button class="btn small ghost" data-p="jquit">Забрать ${fmt(L.memoryPay(j.done))} и уйти</button></div>`;
+    /* что уже известно про каждую цифру: g — стоит на месте, y — есть в коде, n — в коде нет */
+    const known = {};
+    j.tries.forEach(t => L.safeDigits(j.secret, t.g).forEach((c, i) => {
+      const d = t.g[i], old = known[d];
+      known[d] = (old === 'g' || c === 'g') ? 'g' : (old === 'y' || c === 'y') ? 'y' : 'n';
+    }));
     return `<div class="p-card center"><h4>🔐 Взлом сейфа</h4>
-      <div class="muted small">Код — 4 разные цифры. ✅ цифра на своём месте, 🟡 есть в коде, но не там. Попыток осталось: <b>${8 - j.tries.length}</b>. Открыли с 1-й попытки — ${fmt(L.safePay(1))}, с 8-й — ${fmt(L.safePay(8))}.</div>
-      <div class="safe-hist">${j.tries.map(t => `<div class="row"><b>${t.g}</b><span>✅ ${t.bulls} · 🟡 ${t.cows}</span></div>`).join('')}</div>
+      <div class="muted small">Код — 4 разные цифры. Попыток осталось: <b>${8 - j.tries.length}</b>. Открыли с 1-й попытки — ${fmt(L.safePay(1))}, с 8-й — ${fmt(L.safePay(8))}.</div>
+      <div class="dg-legend"><span class="dg g">1</span> на своём месте <span class="dg y">2</span> есть, но не здесь <span class="dg n">3</span> в коде нет</div>
+      <div class="safe-hist">${j.tries.map(t => `<div class="safe-row">${L.safeDigits(j.secret, t.g).map((c, i) => `<span class="dg ${c}">${t.g[i]}</span>`).join('')}</div>`).join('')}</div>
+      <div class="dgt">${'0123456789'.split('').map(d => `<span class="dgt-d ${known[d] || ''}">${d}</span>`).join('')}</div>
       <div class="row gap"><input id="safe-in" inputmode="numeric" maxlength="4" placeholder="например 1234" autocomplete="off"><button class="btn gold small" data-p="safe-try">Проверить</button></div>
       <button class="btn small ghost" data-p="jquit">Сдаться</button></div>`;
   }
