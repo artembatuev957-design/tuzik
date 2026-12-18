@@ -294,7 +294,7 @@
   }
   function renderRoomList() {
     const el = $('#roomlist'); if (!el) return;
-    const now = Date.now();
+    const now = serverNow();
     const list = Object.entries(S.rooms).filter(([, r]) => r && now - (r.seen || 0) < 40000).sort((a, b) => b[1].seen - a[1].seen);
     el.innerHTML = list.length ? list.map(([c, r]) => `
       <div class="roomrow"><div><b>${esc(r.name || c)}</b> <span class="code">${c}</span><div class="muted">${r.mode === 'roulette' ? '🎡 Рулетка' : '🃏 Blackjack'} · игроков: ${r.count || 0} · хост ${esc(r.hostNick || '?')}</div></div>

@@ -34,7 +34,8 @@
     PLAY_TIMEOUT: 45000,
     EVENT_EVERY: 30 * 60 * 1000,   // раз в 30 минут онлайна
     EVENT_CHANCE: 0.35,
-    JOB_MAX_CASH: 9                // «банкрот» = меньше минимальной ставки
+    JOB_MAX: 5000,                 // потолок заработка за одну смену
+    JOB_COOLDOWN: { wagon: 0, memory: 3 * 60000, safe: 10 * 60000 }  // отдых между сменами, мс
   };
 
   /* ---------- карты ---------- */
@@ -194,6 +195,31 @@
     if (cheap.length && rnd() < 0.3) return { type: 'inherit', asset: cheap[ri(cheap.length)].id };
     return { type: 'inherit', cash: Math.max(50, Math.round((200 + rnd() * 1800) / 50) * 50) };
   };
+
+  /* ---------- подработка: 3 мини-игры (доступны всегда, не зависят от денег) ---------- */
+  L.JOBS = [
+    { id: 'wagon', emoji: '📦', name: 'Разгрузка вагонов', level: 'Лёгкая', max: 150,
+      desc: '20 секунд жмите на подсвеченные ящики. $5 за каждый.' },
+    { id: 'memory', emoji: '🧠', name: 'Курьер-запоминалка', level: 'Средняя', max: 1500,
+      desc: 'Запомните и повторите цепочку цветов. 12 уровней, $125 за каждый пройденный.' },
+    { id: 'safe', emoji: '🔐', name: 'Взлом сейфа', level: 'Сложная', max: 5000,
+      desc: 'Угадайте код из 4 разных цифр за 8 попыток. Чем быстрее, тем больше платят.' }
+  ];
+  const capJob = v => Math.min(L.CFG.JOB_MAX, Math.max(0, Math.floor(v)));
+  L.wagonPay = hits => Math.min(150, capJob(hits * 5));
+  L.memoryPay = levels => Math.min(1500, capJob(levels * 125));
+  L.safeCode = function () {
+    const d = '0123456789'.split('');
+    for (let i = d.length - 1; i > 0; i--) { const j = ri(i + 1); [d[i], d[j]] = [d[j], d[i]]; }
+    return d.slice(0, 4).join('');
+  };
+  L.safeCheck = function (secret, guess) {
+    let bulls = 0, cows = 0;
+    for (let i = 0; i < 4; i++) { if (guess[i] === secret[i]) bulls++; else if (secret.includes(guess[i])) cows++; }
+    return { bulls, cows };
+  };
+  /* открыл с N-й попытки из 8: 1-я = $5000, 8-я = $650 */
+  L.safePay = attempt => capJob(Math.round(5000 * (9 - attempt) / 8 / 50) * 50);
 
   return L;
 });

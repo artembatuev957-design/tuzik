@@ -6,7 +6,7 @@
   let code = null, data = null, unsub = null;
   let timers = [], hbusy = false, deck = null, deckRound = -1;
   let chip = 50, banner = null, settling = -1, pendingAct = false, lastMirror = '', lastBettingKey = '';
-  let container = null, wheelNum = null;
+  let container = null, wheelNum = null, customAmt = '';
 
   const me = () => App.S.uid;
   const base = () => 'rooms/' + code;
@@ -14,7 +14,7 @@
   const pls = () => (data && data.players) || {};
   const mode = () => (data && data.meta && data.meta.mode) || 'blackjack';
   const isHost = () => data && data.meta && data.meta.host === me();
-  const activeIds = () => { const n = Date.now(); return Object.keys(pls()).filter(u => n - (pls()[u].seen || 0) < 20000).sort(); };
+  const activeIds = () => { const n = serverNow(); return Object.keys(pls()).filter(u => n - (pls()[u].seen || 0) < 20000).sort(); };
   const betTime = () => mode() === 'roulette' ? C().ROULETTE_BET_TIME : C().BET_TIME;
   const myBet = () => { const b = (data.bets || {})[me()]; return b ? b.total || 0 : 0; };
 
@@ -28,7 +28,7 @@
     do { c = genCode(); tries++; } while ((await DB.get('rooms/' + c + '/meta')) && tries < 20);
     const u = App.S.user;
     await DB.set('rooms/' + c, {
-      meta: { name: name || ('Стол ' + u.nick), host: me(), hostNick: u.nick, mode: 'blackjack', solo: !!solo, hidden: !!hidden, created: Date.now() },
+      meta: { name: name || ('Стол ' + u.nick), host: me(), hostNick: u.nick, mode: 'blackjack', solo: !!solo, hidden: !!hidden, created: serverNow() },
       state: { phase: 'wait', round: 0 }
     });
     await Room.join(c);
@@ -41,7 +41,7 @@
     Room.leave(true);
     code = c; data = null; deck = null; deckRound = -1; banner = null; settling = -1; pendingAct = false;
     const u = App.S.user;
-    await DB.set(base() + '/players/' + me(), { nick: u.nick, avatar: u.avatar, seen: Date.now(), cash: u.cash || 0, hide: !!u.hideOn, joined: Date.now() });
+    await DB.set(base() + '/players/' + me(), { nick: u.nick, avatar: u.avatar, seen: serverNow(), cash: u.cash || 0, hide: !!u.hideOn, joined: serverNow() });
     lastMirror = '';
     unsub = DB.on(base(), v => onData(v));
     timers.push(setInterval(() => hostTick(), 300));
@@ -63,7 +63,7 @@
           await DB.remove('rooms/' + c + '/players/' + me());
           await DB.remove('rooms/' + c + '/bets/' + me());
           const left = await DB.get('rooms/' + c + '/players');
-          const n = Date.now();
+          const n = serverNow();
           const alive = Object.entries(left || {}).filter(([, p]) => n - (p.seen || 0) < 20000);
           if (!alive.length) { await DB.remove('rooms/' + c); await DB.remove('roomIndex/' + c); }
           else if (d && d.meta && d.meta.host === me()) await DB.set('rooms/' + c + '/meta/host', alive[0][0]);
@@ -83,15 +83,15 @@
 
   function heartbeat() {
     if (!code) return;
-    DB.set(base() + '/players/' + me() + '/seen', Date.now());
+    DB.set(base() + '/players/' + me() + '/seen', serverNow());
     if (isHost() && data.meta && !data.meta.solo && !data.meta.hidden)
-      DB.set('roomIndex/' + code, { name: data.meta.name, hostNick: App.S.user.nick, mode: mode(), count: activeIds().length, seen: Date.now() });
+      DB.set('roomIndex/' + code, { name: data.meta.name, hostNick: App.S.user.nick, mode: mode(), count: activeIds().length, seen: serverNow() });
   }
 
   /* если хост пропал — самый «младший» активный игрок берёт роль на себя */
   async function checkHost() {
     if (!data || !data.meta) return;
-    const h = data.meta.host, hp = pls()[h], n = Date.now();
+    const h = data.meta.host, hp = pls()[h], n = serverNow();
     if (hp && n - (hp.seen || 0) < 15000) return;
     const act = activeIds();
     if (act[0] === me()) {
@@ -104,7 +104,7 @@
     if (!code) return;
     if (!v) { App.toast('Комната закрыта', 'bad'); Room.leave(true); App.show('lobby'); return; }
     if (!(v.players && v.players[me()])) { /* нас выкинуло — вернёмся */
-      DB.set(base() + '/players/' + me(), { nick: App.S.user.nick, avatar: App.S.user.avatar, seen: Date.now(), cash: App.S.user.cash || 0, hide: !!App.S.user.hideOn, joined: Date.now() });
+      DB.set(base() + '/players/' + me(), { nick: App.S.user.nick, avatar: App.S.user.avatar, seen: serverNow(), cash: App.S.user.cash || 0, hide: !!App.S.user.hideOn, joined: serverNow() });
     }
     data = v;
     const s = st();
@@ -127,7 +127,7 @@
     if (!tx.committed) return;
     if (r.payout > 0) await App.addCash(r.payout);
     const profit = r.payout - r.bet;
-    banner = { res: r.res, profit, until: Date.now() + 3800, round: s.round };
+    banner = { res: r.res, profit, until: serverNow() + 3800, round: s.round };
     setTimeout(() => { if (container && data) draw(); }, 3900);
     if (container) draw();
   }
@@ -141,7 +141,7 @@
   }
 
   async function hostStep() {
-    const s = st(), now = Date.now(), up = o => DB.update(base(), o);
+    const s = st(), now = serverNow(), up = o => DB.update(base(), o);
     const act = activeIds();
 
     /* голосование за смену режима */
@@ -178,7 +178,7 @@
   }
 
   async function dealBlackjack() {
-    const s = st(), now = Date.now();
+    const s = st(), now = serverNow();
     const bets = data.bets || {};
     const bettors = Object.keys(bets).filter(u => (bets[u].total || 0) >= C().MIN_BET && pls()[u]).sort();
     if (!bettors.length) return DB.update(base(), { 'state/phase': 'wait', 'state/votes': null, 'state/note': 'Никто не поставил — раунд пропущен' });
@@ -195,7 +195,7 @@
   }
 
   async function playStep() {
-    const s = st(), now = Date.now();
+    const s = st(), now = serverNow();
     if (deckRound !== s.round || !deck) { deck = window.arr(await DB.get(base() + '/secret/deck')); deckRound = s.round; }
     const hands = JSON.parse(JSON.stringify(s.hands || {}));
     const acts = data.actions || {};
@@ -227,7 +227,7 @@
   }
 
   async function dealerStep() {
-    const s = st(), now = Date.now();
+    const s = st(), now = serverNow();
     if (now < (s.nextAt || 0)) return;
     if (deckRound !== s.round || !deck) { deck = window.arr(await DB.get(base() + '/secret/deck')); deckRound = s.round; }
     const dc = window.arr(s.dealer.cards);
@@ -250,7 +250,7 @@
     const bets = data.bets || {};
     const any = Object.keys(bets).some(u => (bets[u].total || 0) >= C().MIN_BET && pls()[u]);
     if (!any) return DB.update(base(), { 'state/phase': 'wait', 'state/votes': null, 'state/note': 'Никто не поставил — раунд пропущен' });
-    const n = L.rouletteSpin(), now = Date.now();
+    const n = L.rouletteSpin(), now = serverNow();
     return DB.update(base(), { 'state/phase': 'spinning', 'state/spin': { n, at: now }, 'state/nextAt': now + 5500, 'state/note': null });
   }
   async function finishRoulette() {
@@ -281,17 +281,24 @@
 
   async function placeBlackjackBet(amt) {
     const s = st();
-    if (s.phase !== 'betting' || Date.now() > s.endsAt - 150) return;
+    if (s.phase !== 'betting') return App.toast('Ставки принимаются только в фазу ставок', 'bad');
+    if (serverNow() > s.endsAt - 150) return App.toast('Время ставок вышло', 'bad');
     if ((App.S.user.cash || 0) < amt) return App.toast('Недостаточно денег', 'bad');
     if (!(await App.addCash(-amt)).ok) return;
     await DB.tx(base() + '/bets/' + me(), cur => ({ total: ((cur && cur.total) || 0) + amt }));
   }
   async function placeRouletteBet(t, v) {
     const s = st();
-    if (s.phase !== 'betting' || Date.now() > s.endsAt - 150) return;
-    if ((App.S.user.cash || 0) < chip) return App.toast('Недостаточно денег', 'bad');
-    if (!(await App.addCash(-chip)).ok) return;
-    const a = chip;
+    if (s.phase !== 'betting') return App.toast('Ставки принимаются только в фазу ставок', 'bad');
+    if (serverNow() > s.endsAt - 150) return App.toast('Время ставок вышло', 'bad');
+    const cash = App.S.user.cash || 0;
+    let a = chip;
+    if (cash < a) {
+      a = C().CHIPS.slice().reverse().find(x => x <= cash);
+      if (!a) return App.toast('Нет денег на ставку', 'bad');
+      chip = a;
+    }
+    if (!(await App.addCash(-a)).ok) return App.toast('Недостаточно денег', 'bad');
     await DB.tx(base() + '/bets/' + me(), cur => {
       const list = window.arr(cur && cur.list).map(x => ({ ...x }));
       const f = list.find(x => x.t === t && (x.v || 0) === (v || 0));
@@ -301,19 +308,41 @@
   }
   async function clearBet() {
     const s = st();
-    if (s.phase !== 'betting' || Date.now() > s.endsAt - 150) return;
+    if (s.phase !== 'betting' || serverNow() > s.endsAt - 150) return;
     const r = await DB.tx(base() + '/bets/' + me(), cur => cur ? null : undefined);
     if (r.committed) { const prev = myBet(); if (prev) await App.addCash(prev); }
   }
   const vote = () => DB.set(base() + '/state/votes/' + me(), true);
   const modeVoteStart = () => { const to = mode() === 'roulette' ? 'blackjack' : 'roulette'; DB.set(base() + '/state/modeVote', { to, by: me(), yes: { [me()]: true } }); };
+  const modeSwitchNow = to => {
+    if (!data.meta.solo || st().phase !== 'wait') return;
+    DB.update(base(), { 'meta/mode': to, 'state/votes': null, 'state/hands': null, 'state/dealer': null, 'state/results': null, 'state/spin': null, 'state/note': null, 'bets': null });
+  };
   const modeVoteAnswer = yes => DB.set(base() + '/state/modeVote/yes/' + me(), yes);
 
+
+  /* своя сумма: в Blackjack сразу ставит, в рулетке становится «фишкой» */
+  function useCustom() {
+    const inp = $('#custom-amt', container);
+    const amt = Math.floor(+(inp ? inp.value : customAmt));
+    if (!(amt >= 1)) return App.toast('Введите сумму', 'bad');
+    if (amt > (App.S.user.cash || 0)) return App.toast('Столько денег нет: у вас ' + fmt(App.S.user.cash || 0), 'bad');
+    customAmt = '';
+    if (inp) inp.value = '';
+    if (mode() === 'roulette') { chip = amt; App.toast('Фишка: ' + fmt(amt) + '. Нажимайте на поле', 'good'); draw(); }
+    else placeBlackjackBet(amt);
+  }
+
   /* ---------- отрисовка ---------- */
+  /* Экран разбит на независимые области: перерисовывается только то, что реально изменилось.
+     Поэтому кнопки не «моргают» под пальцем, а карты не анимируются заново при каждом обновлении. */
   Room.render = function (el) {
     container = el;
     el.innerHTML = '<div class="room" id="room"></div>';
     el.onclick = onClick;
+    el.oninput = e => { if (e.target.id === 'custom-amt') customAmt = e.target.value; };
+    el.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'custom-amt') useCustom(); };
+    el.addEventListener('focusout', e => { if (e.target.id === 'custom-amt') setTimeout(() => { if (container && data) draw(); }, 350); });
     if (data) draw();
   };
 
@@ -326,7 +355,9 @@
     else if (k === 'bet') placeBlackjackBet(+b.dataset.v);
     else if (k === 'clear') clearBet();
     else if (k === 'rbet') { const [t, v] = b.dataset.b.split(':'); placeRouletteBet(t, v === undefined || v === '' ? undefined : +v); }
+    else if (k === 'custom') useCustom();
     else if (k === 'mode') modeVoteStart();
+    else if (k === 'modenow') modeSwitchNow(b.dataset.to);
     else if (k === 'yes') modeVoteAnswer(true);
     else if (k === 'no') modeVoteAnswer(false);
     else if (k === 'leave') { if (confirm('Выйти из комнаты?')) App.show('lobby'); }
@@ -334,124 +365,158 @@
   }
 
   const SUIT = { S: '♠', H: '♥', D: '♦', C: '♣' };
-  const cardHTML = (c, i) => c ? `<div class="pcard ${'HD'.includes(L.suit(c)) ? 'red' : ''}" style="--i:${i || 0}"><span>${L.rank(c)}</span><i>${SUIT[L.suit(c)]}</i></div>` : '<div class="pcard back"></div>';
-  const backs = n => Array.from({ length: n }, () => cardHTML(null)).join('');
+  const seenAt = {}; let seenRound = -1;
+  /* анимация только у новых карт (key — уникальный ключ карты на столе) */
+  function cardHTML(c, key, i) {
+    if (!c) return '<div class="pcard back"></div>';
+    const now = Date.now();
+    if (!(key in seenAt)) seenAt[key] = now + (i || 0) * 80;
+    const el = now - seenAt[key];
+    const anim = el < 450 ? `animation-delay:${-el}ms` : 'animation:none';
+    return `<div class="pcard ${'HD'.includes(L.suit(c)) ? 'red' : ''}" style="${anim}"><span>${L.rank(c)}</span><i>${SUIT[L.suit(c)]}</i></div>`;
+  }
   const hideMoney = p => p && p.hide;
   const money = (p, v) => hideMoney(p) ? '🙈 скрыто' : fmt(v);
+  const RES = { win: 'ПОБЕДА', bj: 'БЛЭКДЖЕК', push: 'НИЧЬЯ', lose: 'ПОРАЖЕНИЕ' };
+
+  function set(id, html) {
+    const e = $('#' + id, container);
+    if (!e || e._h === html) return;
+    const f = document.activeElement;
+    if (f && f.tagName === 'INPUT' && e.contains(f) && html.includes('id="' + f.id + '"')) return;   // не мешаем вводу, пока поле остаётся на экране
+    e._h = html; e.innerHTML = html;
+  }
 
   function draw() {
     const root = $('#room', container); if (!root || !data) return;
     const s = st(), m = mode(), act = activeIds();
-    const solo = data.meta.solo;
-    const rb = banner && Date.now() < banner.until ? banner : null;
-    root.innerHTML = `
-      <div class="room-top">
-        <div><b>${esc(data.meta.name)}</b> <button class="code" data-r="copy" title="Скопировать код">${code}</button>
-          <span class="mode-badge">${m === 'roulette' ? '🎡 Рулетка' : '🃏 Blackjack'}</span></div>
-        <button class="btn ghost small" data-r="leave">Выйти</button>
-      </div>
-      ${m === 'roulette' ? drawRoulette(s, act) : drawBlackjack(s, act)}
-      ${drawControls(s, act, solo)}
-      ${s.phase === 'countdown' ? `<div class="overlay cd-over"><div class="cd-num" id="cd">${Math.max(1, Math.ceil((s.endsAt - Date.now()) / 1000))}</div></div>` : ''}
-      ${rb ? `<div class="overlay banner ${rb.res === 'lose' ? 'lose' : rb.res === 'push' ? 'push' : 'win'}"><div class="banner-text">${{ win: 'ПОБЕДА', bj: 'БЛЭКДЖЕК!', push: 'НИЧЬЯ', lose: 'ПОРАЖЕНИЕ' }[rb.res]}</div><div class="banner-sub">${rb.profit > 0 ? '+' + fmt(rb.profit) : rb.profit < 0 ? '−' + fmt(-rb.profit) : 'ставка возвращена'}</div></div>` : ''}`;
+    if (s.round !== seenRound) { Object.keys(seenAt).forEach(k => delete seenAt[k]); seenRound = s.round; }
+    if (root.dataset.mode !== m) {
+      root.dataset.mode = m;
+      root.innerHTML = '<div class="room-top" id="r-top"></div>' + (m === 'roulette'
+        ? '<div class="table rl"><div class="wheel-row" id="r-wheel"></div><div class="board" id="r-board"></div><div class="seats" id="r-seats"></div><div id="r-note"></div></div>'
+        : '<div class="table bj"><div class="dealer" id="r-dealer"></div><div class="seats" id="r-seats"></div><div id="r-note"></div></div>')
+        + '<div id="r-ctl"></div><div id="r-over"></div>';
+    }
+    set('r-top', `<div><b>${esc(data.meta.name)}</b> <button class="code" data-r="copy" title="Скопировать код">${code}</button>
+      <span class="mode-badge">${m === 'roulette' ? '🎡 Рулетка' : '🃏 Blackjack'}</span></div>
+      <button class="btn ghost small" data-r="leave">Выйти</button>`);
+    if (m === 'roulette') {
+      set('r-wheel', wheelHTML(s)); set('r-board', boardHTML()); set('r-seats', rouletteSeats(s, act));
+      const bd = $('#r-board', container); if (bd) bd.classList.toggle('locked', s.phase !== 'betting');
+    }
+    else { set('r-dealer', dealerHTML(s)); set('r-seats', bjSeats(s, act)); }
+    set('r-note', s.note ? `<div class="note-line">${esc(s.note)}</div>` : '');
+    set('r-ctl', drawControls(s, act, data.meta.solo));
+    set('r-over', overlayHTML(s));
     tickUI();
   }
 
+  function overlayHTML(s) {
+    const rb = banner && serverNow() < banner.until ? banner : null;
+    return (s.phase === 'countdown' ? `<div class="overlay cd-over"><div class="cd-num" id="cd">${cdNum(s)}</div></div>` : '')
+      + (rb ? `<div class="overlay banner ${rb.res === 'lose' ? 'lose' : rb.res === 'push' ? 'push' : 'win'}"><div class="banner-text">${{ win: 'ПОБЕДА', bj: 'БЛЭКДЖЕК!', push: 'НИЧЬЯ', lose: 'ПОРАЖЕНИЕ' }[rb.res]}</div><div class="banner-sub">${rb.profit > 0 ? '+' + fmt(rb.profit) : rb.profit < 0 ? '−' + fmt(-rb.profit) : 'ставка возвращена'}</div></div>` : '');
+  }
+  const cdNum = s => Math.min(3, Math.max(1, Math.ceil((s.endsAt - serverNow()) / 1000)));
+
   function seat(uid, p, s, extra) {
-    const results = s.results || {};
-    const r = results[uid];
+    const r = (s.results || {})[uid];
     const b = (data.bets || {})[uid];
     const isMe = uid === me();
     const bet = (s.hands && s.hands[uid]) ? s.hands[uid].bet : (b ? b.total : 0);
     const voted = s.phase === 'wait' && s.votes && s.votes[uid];
+    const diff = r ? r.payout - r.bet : 0;
+    const hid = hideMoney(p) && !isMe;
     return `<div class="seat ${isMe ? 'me' : ''} ${r ? 'r-' + r.res : ''}">
       <div class="seat-head">${App.avatar(p.avatar, 34)}<div><div class="nm">${esc(p.nick)}${uid === data.meta.host ? ' <small title="хост (раздаёт карты)">👑</small>' : ''}</div><div class="bl">${money(p, p.cash || 0)}</div></div>${voted ? '<span class="vote-ok" title="готов">✔</span>' : ''}</div>
-      ${bet ? `<div class="bet-tag">ставка ${hideMoney(p) && !isMe ? '🙈' : fmt(bet)}</div>` : ''}
+      ${bet ? `<div class="bet-tag">ставка ${hid ? '🙈' : fmt(bet)}</div>` : ''}
       ${extra || ''}
-      ${r ? `<div class="res-tag ${r.res}">${{ win: 'ПОБЕДА', bj: 'БЛЭКДЖЕК', push: 'НИЧЬЯ', lose: 'ПОРАЖЕНИЕ' }[r.res]} ${r.payout - r.bet > 0 ? '+' + (hideMoney(p) && !isMe ? '' : fmt(r.payout - r.bet)) : r.payout - r.bet < 0 ? (hideMoney(p) && !isMe ? '' : '−' + fmt(r.bet - r.payout)) : ''}</div>` : ''}
+      ${r ? `<div class="res-tag ${r.res}">${RES[r.res]} ${hid ? '' : diff > 0 ? '+' + fmt(diff) : diff < 0 ? '−' + fmt(-diff) : ''}</div>` : ''}
     </div>`;
   }
 
-  function drawBlackjack(s, act) {
+  function dealerHTML(s) {
+    const ph = s.phase, dc = window.arr(s.dealer && s.dealer.cards);
+    const open = ph === 'dealer' || (ph === 'wait' && dc.length);
+    const total = open ? L.handValue(dc).total : (dc.length ? L.handValue([dc[0]]).total : 0);
+    return `<div class="dl-title">🤖 Дилер ${dc.length ? `<span class="tot">${total}${!open && dc.length > 1 ? '+?' : ''}</span>` : ''}</div>
+      <div class="cards">${dc.length ? dc.map((c, i) => (i === 1 && !open) ? cardHTML(null) : cardHTML(c, 'd:' + i + ':' + c, i)).join('') : '<div class="deck-ph">🂠</div>'}</div>`;
+  }
+
+  function bjSeats(s, act) {
     const ph = s.phase, hands = s.hands || {};
-    const dc = window.arr(s.dealer && s.dealer.cards);
-    const dealerOpen = ph === 'dealer' || (ph === 'wait' && dc.length);
-    const dtotal = dealerOpen ? L.handValue(dc).total : (dc.length ? L.handValue([dc[0]]).total : 0);
-    const dealerHTML = dc.length ? dc.map((c, i) => (i === 1 && !dealerOpen) ? cardHTML(null) : cardHTML(c, i)).join('') : '<div class="deck-ph">🂠</div>';
     const ids = Object.keys(pls()).filter(u => act.includes(u) || hands[u]);
-    const seats = ids.map(uid => {
+    return ids.map(uid => {
       const p = pls()[uid], h = hands[uid];
       let extra = '';
       if (h) {
         const cards = window.arr(h.cards);
         const reveal = uid === me() || h.status !== 'playing' || ph === 'dealer' || ph === 'wait';
-        const total = L.handValue(cards).total;
-        extra = `<div class="cards">${cards.map((c, i) => reveal ? cardHTML(c, i) : cardHTML(null)).join('')}</div>
-          <div class="tot">${reveal ? total : '?'} ${h.status === 'bj' ? '<b class="tag gold">BLACKJACK</b>' : h.status === 'bust' ? '<b class="tag red">ПЕРЕБОР</b>' : h.status === 'stand' && ph === 'playing' ? '<b class="tag">хватит</b>' : ''}</div>`;
-      } else if (ph !== 'wait' && ph !== 'countdown') extra = `<div class="muted small">наблюдает</div>`;
+        extra = `<div class="cards">${cards.map((c, i) => reveal ? cardHTML(c, uid + ':' + i + ':' + c, i) : cardHTML(null)).join('')}</div>
+          <div class="tot">${reveal ? L.handValue(cards).total : '?'} ${h.status === 'bj' ? '<b class="tag gold">BLACKJACK</b>' : h.status === 'bust' ? '<b class="tag red">ПЕРЕБОР</b>' : h.status === 'stand' && ph === 'playing' ? '<b class="tag">хватит</b>' : ''}</div>`;
+      } else if (ph !== 'wait' && ph !== 'countdown') extra = '<div class="muted small">наблюдает</div>';
       return seat(uid, p, s, extra);
     }).join('');
-    return `<div class="table bj">
-      <div class="dealer"><div class="dl-title">🤖 Дилер ${dc.length ? `<span class="tot">${dtotal}${!dealerOpen && dc.length > 1 ? '+?' : ''}</span>` : ''}</div><div class="cards">${dealerHTML}</div></div>
-      <div class="seats">${seats}</div>
-      ${s.note ? `<div class="note-line">${esc(s.note)}</div>` : ''}
-    </div>`;
   }
 
-  function drawRoulette(s, act) {
-    const ph = s.phase;
-    const mineList = window.arr(((data.bets || {})[me()] || {}).list);
-    const mineOn = (t, v) => { const f = mineList.find(x => x.t === t && (x.v || 0) === (v || 0)); return f ? `<b class="chip-on">${f.a}</b>` : ''; };
-    const cell = (t, v, label, cls) => `<button class="rc ${cls || ''}" data-r="rbet" data-b="${t}:${v === undefined ? '' : v}">${label}${mineOn(t, v)}</button>`;
+  const BETNAME = { red: '🔴', black: '⚫', even: 'чёт', odd: 'нечёт', low: '1–18', high: '19–36', d1: '1-я 12', d2: '2-я 12', d3: '3-я 12', c1: 'ряд1', c2: 'ряд2', c3: 'ряд3' };
+  function rouletteSeats(s, act) {
+    const ids = Object.keys(pls()).filter(u => act.includes(u) || (data.bets || {})[u]);
+    return ids.map(uid => {
+      const p = pls()[uid], b = (data.bets || {})[uid];
+      return seat(uid, p, s, b && b.total ? `<div class="muted small">${hideMoney(p) && uid !== me() ? 'ставки скрыты' : window.arr(b.list).map(x => `${x.t === 'n' ? '№' + x.v : BETNAME[x.t]}:${x.a}`).join(' · ')}</div>` : '');
+    }).join('');
+  }
+
+  function wheelHTML(s) {
+    const ph = s.phase, hist = window.arr(s.history).slice().reverse();
+    let n = s.spin ? s.spin.n : null;
+    if (n !== null && ph === 'spinning' && serverNow() < s.spin.at + 4500) n = null; // не спойлерим результат
+    return `<div class="wheel ${n !== null ? L.rouletteColor(n) : ''}" id="wheel">${n !== null ? n : '🎡'}</div>
+      <div class="hist">${hist.map(x => `<span class="hn ${L.rouletteColor(x)}">${x}</span>`).join('')}</div>`;
+  }
+
+  function boardHTML() {
+    const mine = window.arr(((data.bets || {})[me()] || {}).list);
+    const on = (t, v) => { const f = mine.find(x => x.t === t && (x.v || 0) === (v || 0)); return f ? `<b class="chip-on">${f.a}</b>` : ''; };
+    const cell = (t, v, label, cls) => `<button class="rc ${cls || ''}" data-r="rbet" data-b="${t}:${v === undefined ? '' : v}">${label}${on(t, v)}</button>`;
     let nums = '';
     for (let row = 3; row >= 1; row--) for (let col = 0; col < 12; col++) { const n = col * 3 + row; nums += cell('n', n, n, 'n ' + L.rouletteColor(n)); }
-    const hist = window.arr(s.history).slice().reverse();
-    const ids = Object.keys(pls()).filter(u => act.includes(u) || (data.bets || {})[u]);
-    const seats = ids.map(uid => {
-      const p = pls()[uid], b = (data.bets || {})[uid];
-      return seat(uid, p, s, b && b.total ? `<div class="muted small">${hideMoney(p) && uid !== me() ? 'ставки скрыты' : window.arr(b.list).map(x => `${x.t === 'n' ? '№' + x.v : ({ red: '🔴', black: '⚫', even: 'чёт', odd: 'нечёт', low: '1–18', high: '19–36', d1: '1-я 12', d2: '2-я 12', d3: '3-я 12', c1: 'ряд1', c2: 'ряд2', c3: 'ряд3' }[x.t])}:${x.a}`).join(' · ')}</div>` : '');
-    }).join('');
-    let spinN = s.spin ? s.spin.n : null;
-    if (spinN !== null && ph === 'spinning' && Date.now() < s.spin.at + 4500) spinN = null; // не спойлерим результат
-    return `<div class="table rl">
-      <div class="wheel-row"><div class="wheel ${spinN !== null ? L.rouletteColor(spinN) : ''}" id="wheel">${spinN !== null ? spinN : '🎡'}</div>
-        <div class="hist">${hist.map(n => `<span class="hn ${L.rouletteColor(n)}">${n}</span>`).join('')}</div></div>
-      <div class="board">
-        <button class="rc zero" data-r="rbet" data-b="n:0">0${mineOn('n', 0)}</button>
-        <div class="nums">${nums}</div>
-        <div class="cols">${cell('c3', undefined, '2:1')}${cell('c2', undefined, '2:1')}${cell('c1', undefined, '2:1')}</div>
-        <div class="dozens">${cell('d1', undefined, '1-я 12')}${cell('d2', undefined, '2-я 12')}${cell('d3', undefined, '3-я 12')}</div>
-        <div class="outs">${cell('low', undefined, '1–18')}${cell('even', undefined, 'Чёт')}${cell('red', undefined, '◆ Красное', 'red')}${cell('black', undefined, '◆ Чёрное', 'black')}${cell('odd', undefined, 'Нечёт')}${cell('high', undefined, '19–36')}</div>
-      </div>
-      <div class="seats">${seats}</div>
-      ${s.note ? `<div class="note-line">${esc(s.note)}</div>` : ''}
-    </div>`;
+    return `<button class="rc zero" data-r="rbet" data-b="n:0">0${on('n', 0)}</button>
+      <div class="nums">${nums}</div>
+      <div class="cols">${cell('c3', undefined, '2:1')}${cell('c2', undefined, '2:1')}${cell('c1', undefined, '2:1')}</div>
+      <div class="dozens">${cell('d1', undefined, '1-я 12')}${cell('d2', undefined, '2-я 12')}${cell('d3', undefined, '3-я 12')}</div>
+      <div class="outs">${cell('low', undefined, '1–18')}${cell('even', undefined, 'Чёт')}${cell('red', undefined, '◆ Красное', 'red')}${cell('black', undefined, '◆ Чёрное', 'black')}${cell('odd', undefined, 'Нечёт')}${cell('high', undefined, '19–36')}</div>`;
   }
 
   function drawControls(s, act, solo) {
-    const ph = s.phase, u = App.S.user, m = mode();
+    const ph = s.phase, u = App.S.user, m = mode(), other = m === 'roulette' ? 'blackjack' : 'roulette';
+    const otherName = other === 'roulette' ? '🎡 Рулетку' : '🃏 Blackjack';
     let h = '';
     if (ph === 'wait') {
       const voted = act.filter(x => s.votes && s.votes[x]).length;
       const iVoted = s.votes && s.votes[me()];
       h += `<div class="ctl"><button class="btn gold big" data-r="ready" ${iVoted ? 'disabled' : ''}>${iVoted ? `Ждём остальных… ${voted}/${act.length}` : (s.round ? 'Следующий раунд' : 'Начать игру')}</button>
-        <div class="muted small">Когда все нажмут — отсчёт 3-2-1 и ${Math.round(betTime() / 1000)} секунд на ставки</div></div>`;
-      if (!solo) {
+        <div class="muted small">Когда все нажмут — отсчёт 3-2-1 и ${Math.round(betTime() / 1000)} секунд на ставки${m === 'roulette' ? '. Ставки на поле принимаются только в эти секунды' : ''}</div></div>`;
+      if (solo) h += `<div class="ctl"><button class="btn small" data-r="modenow" data-to="${other}">Переключить на ${otherName}</button></div>`;
+      else {
         const mv = s.modeVote;
         if (mv) {
-          const mine = mv.yes && mv.yes[me()];
-          h += `<div class="ctl modevote">🎡 Предложено переключить комнату на «${mv.to === 'roulette' ? 'Рулетку' : 'Blackjack'}» для всех. За: ${act.filter(x => mv.yes && mv.yes[x] === true).length}/${act.length}
-            ${mine === undefined ? `<button class="btn small gold" data-r="yes">За</button><button class="btn small" data-r="no">Против</button>` : `<span class="muted">ваш голос: ${mine ? 'за' : 'против'}</span>`}</div>`;
-        } else if (isHost()) h += `<div class="ctl"><button class="btn small" data-r="mode">Предложить ${m === 'roulette' ? '🃏 Blackjack' : '🎡 Рулетку'} (голосование)</button></div>`;
+          const mine = mv.yes && mv.yes[me()], by = pls()[mv.by];
+          h += `<div class="ctl modevote">${by ? esc(by.nick) : 'Игрок'} предлагает переключить комнату на «${mv.to === 'roulette' ? 'Рулетку' : 'Blackjack'}» для всех. За: ${act.filter(x => mv.yes && mv.yes[x] === true).length}/${act.length}
+            ${mine === undefined ? '<button class="btn small gold" data-r="yes">За</button><button class="btn small" data-r="no">Против</button>' : `<span class="muted">ваш голос: ${mine ? 'за' : 'против'}</span>`}</div>`;
+        } else h += `<div class="ctl"><button class="btn small" data-r="mode">Предложить ${otherName} (голосование)</button></div>`;
       }
     } else if (ph === 'betting') {
-      const mb = myBet();
+      const mb = ((data.bets || {})[me()] || {}).total || 0;
       h += `<div class="ctl"><div class="timer"><div class="bar"><i id="tbar"></i></div><span id="timer"></span></div>
+        ${m === 'roulette' ? `<div class="chip-hint">Фишка: <b>${chip}</b> — выберите номинал и нажимайте на поле</div>` : ''}
         <div class="chips">${C().CHIPS.map(v => m === 'roulette'
           ? `<button class="chipbtn ${chip === v ? 'act' : ''}" data-r="chip" data-v="${v}">${v}</button>`
-          : `<button class="chipbtn" data-r="bet" data-v="${v}" ${(u.cash || 0) < v ? 'disabled' : ''}>${v}</button>`).join('')}
+          : `<button class="chipbtn" data-r="bet" data-v="${v}">${v}</button>`).join('')}
           <button class="btn small ghost" data-r="clear">Сбросить</button></div>
-        <div>${m === 'roulette' ? 'Выберите фишку и нажмите на поле. ' : ''}Ваша ставка: <b>${fmt(mb)}</b> · остаток ${fmt(u.cash || 0)}</div>
+        <div class="custom"><input id="custom-amt" type="number" inputmode="numeric" min="1" placeholder="своя сумма" value="${esc(customAmt)}"><button class="btn small gold" data-r="custom">${m === 'roulette' ? 'Взять как фишку' : 'Поставить'}</button></div>
+        <div>Ваша ставка: <b>${fmt(mb)}</b> · остаток ${fmt(u.cash || 0)}</div>
         ${(u.cash || 0) < C().MIN_BET && !mb ? '<div class="muted">Нет денег на ставку? Откройте 📱 → «Подработка» или кредит в Туз-Банке.</div>' : ''}</div>`;
     } else if (ph === 'playing') {
       const hand = (s.hands || {})[me()];
@@ -461,30 +526,30 @@
           <div class="actions"><button class="btn big" data-r="hit">Ещё</button><button class="btn gold big" data-r="stand">Хватит</button>
           <button class="btn big" data-r="double" ${cards.length !== 2 || (u.cash || 0) < hand.bet ? 'disabled' : ''}>×2</button></div></div>`;
       } else h += `<div class="ctl muted">${hand ? 'Вы закончили. Ждём остальных игроков…' : 'Вы наблюдаете за раундом'}</div>`;
-    } else if (ph === 'dealer') h += `<div class="ctl muted">Дилер открывает карту…</div>`;
-    else if (ph === 'spinning') h += `<div class="ctl muted">Ставок больше нет. Шарик крутится…</div>`;
-    else if (ph === 'countdown') h += `<div class="ctl muted">Приготовьтесь…</div>`;
+    } else if (ph === 'dealer') h += '<div class="ctl muted">Дилер открывает карту…</div>';
+    else if (ph === 'spinning') h += '<div class="ctl muted">Ставок больше нет. Шарик крутится…</div>';
+    else if (ph === 'countdown') h += '<div class="ctl muted">Приготовьтесь…</div>';
     return h;
   }
 
   /* лёгкое обновление таймеров без перерисовки */
   function tickUI() {
     if (!container || !data) return;
-    const s = st(), now = Date.now();
+    const s = st(), now = serverNow();
     const t = $('#timer', container), bar = $('#tbar', container);
     if ((s.phase === 'betting' || s.phase === 'playing') && t && bar) {
       const total = s.phase === 'betting' ? betTime() : C().PLAY_TIMEOUT;
       const left = Math.max(0, s.endsAt - now);
       t.textContent = Math.ceil(left / 1000) + ' с';
-      bar.style.width = (left / total * 100) + '%';
+      bar.style.width = Math.min(100, left / total * 100) + '%';
     }
     const cd = $('#cd', container);
-    if (cd) { const n = Math.max(1, Math.ceil((s.endsAt - now) / 1000)); if (cd.textContent !== String(n)) { cd.textContent = n; cd.classList.remove('pop'); void cd.offsetWidth; cd.classList.add('pop'); } }
+    if (cd && s.phase === 'countdown') { const n = String(cdNum(s)); if (cd.textContent !== n) { cd.textContent = n; cd.classList.remove('pop'); void cd.offsetWidth; cd.classList.add('pop'); } }
     const w = $('#wheel', container);
     if (w && s.phase === 'spinning' && s.spin) {
       if (now < s.spin.at + 4500) { const n = L.ri(37); w.textContent = n; w.className = 'wheel spin ' + L.rouletteColor(n); }
       else { w.textContent = s.spin.n; w.className = 'wheel ' + L.rouletteColor(s.spin.n); }
     }
-    if (banner && now >= banner.until) banner = null;
+    if (banner && now >= banner.until) { banner = null; set('r-over', overlayHTML(s)); }
   }
 })();

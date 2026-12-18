@@ -179,43 +179,115 @@
     busy = false; render();
   }
 
-  /* ---------- Подработка (только банкротам) ---------- */
+  /* ---------- Подработка: 3 мини-игры, доступны всегда (деньги не важны) ---------- */
+  const cdLeft = (u, id) => Math.max(0, (L.CFG.JOB_COOLDOWN[id] || 0) - (serverNow() - ((u.jobAt || {})[id] || 0)));
+  const mins = ms => Math.max(1, Math.ceil(ms / 60000)) + ' мин';
+
   function job(u) {
-    const bankrupt = (u.cash || 0) <= L.CFG.JOB_MAX_CASH;
-    if (!bankrupt) return `<div class="p-card center"><div style="font-size:42px">🛠️</div><p>Подработка доступна только банкротам (меньше ${fmt(L.CFG.MIN_BET)} наличными).</p><p class="muted small">Пока у вас есть деньги, играйте или берите кредит.</p></div>`;
-    const j = ctx.job;
-    return `<div class="p-card center"><h4>📦 Разгрузка вагонов</h4>
-      <div class="muted small">20 секунд. Жмите на подсвеченные ящики — каждый приносит $2.</div>
-      <div class="job-info">${j ? `Осталось: <b id="job-t">${j.left}</b> с · Заработано: <b id="job-s">${fmt(j.score * 2)}</b>` : ''}</div>
-      <div class="job-grid">${Array.from({ length: 9 }, (_, i) => `<button class="jc" id="jc${i}" data-p="jhit" data-i="${i}">📦</button>`).join('')}</div>
-      ${j ? '' : '<button class="btn gold big" data-p="jstart">Выйти на смену</button>'}</div>`;
+    if (ctx.job) return jobGame(ctx.job);
+    const res = ctx.jobResult;
+    return (res ? `<div class="p-card center"><h4>${esc(res.title)}</h4><div>${esc(res.text)}</div></div>` : '')
+      + L.JOBS.map(x => { const left = cdLeft(u, x.id); return `<div class="p-card"><div class="row"><b>${x.emoji} ${x.name}</b><span class="tag ${x.id === 'safe' ? 'red' : x.id === 'memory' ? 'gold' : ''}">${x.level}</span></div>
+        <div class="muted small">${x.desc}</div>
+        <div class="row gap"><span>до <b>${fmt(x.max)}</b></span><button class="btn small gold" data-p="jstart" data-id="${x.id}" ${left ? 'disabled' : ''}>${left ? 'Отдых ' + mins(left) : 'Начать'}</button></div></div>`; }).join('')
+      + `<div class="muted small">Работать можно в любой момент, даже с деньгами. Чем сложнее работа, тем больше платят, но не более ${fmt(L.CFG.JOB_MAX)} за смену.</div>`;
   }
-  function stopJob() { clearInterval(jobTimer); jobTimer = null; }
-  function jobStart() {
-    ctx.job = { left: 20, score: 0, cur: -1 };
+
+  function jobGame(j) {
+    if (j.type === 'wagon') return `<div class="p-card center"><h4>📦 Разгрузка вагонов</h4>
+      <div class="job-info">Осталось: <b id="job-t">${j.left}</b> с · Заработано: <b id="job-s">${fmt(L.wagonPay(j.score))}</b></div>
+      <div class="job-grid">${Array.from({ length: 9 }, (_, i) => `<button class="jc" id="jc${i}" data-p="jhit" data-i="${i}">📦</button>`).join('')}</div>
+      <button class="btn small ghost" data-p="jquit">Закончить смену</button></div>`;
+    if (j.type === 'memory') return `<div class="p-card center"><h4>🧠 Курьер-запоминалка</h4>
+      <div class="job-info">Уровень <b>${j.done + 1}</b> из 12 · заработано <b>${fmt(L.memoryPay(j.done))}</b></div>
+      <div class="slot-msg">${j.phase === 'show' ? 'Запоминайте…' : j.phase === 'input' ? 'Повторите цепочку' : '✔ Верно! Следующий уровень…'}</div>
+      <div class="mem-grid">${[0, 1, 2, 3].map(i => `<button class="mp mp${i}" id="mp${i}" data-p="mpad" data-i="${i}"></button>`).join('')}</div>
+      <button class="btn small ghost" data-p="jquit">Забрать ${fmt(L.memoryPay(j.done))} и уйти</button></div>`;
+    return `<div class="p-card center"><h4>🔐 Взлом сейфа</h4>
+      <div class="muted small">Код — 4 разные цифры. ✅ цифра на своём месте, 🟡 есть в коде, но не там. Попыток осталось: <b>${8 - j.tries.length}</b>. Открыли с 1-й попытки — ${fmt(L.safePay(1))}, с 8-й — ${fmt(L.safePay(8))}.</div>
+      <div class="safe-hist">${j.tries.map(t => `<div class="row"><b>${t.g}</b><span>✅ ${t.bulls} · 🟡 ${t.cows}</span></div>`).join('')}</div>
+      <div class="row gap"><input id="safe-in" inputmode="numeric" maxlength="4" placeholder="например 1234" autocomplete="off"><button class="btn gold small" data-p="safe-try">Проверить</button></div>
+      <button class="btn small ghost" data-p="jquit">Сдаться</button></div>`;
+  }
+
+  function stopJob() { clearInterval(jobTimer); jobTimer = null; if (ctx.job && ctx.job.timers) ctx.job.timers.forEach(clearTimeout); }
+
+  async function jobStart(id) {
+    if (busy || !L.JOBS.find(x => x.id === id)) return;
+    const cd = L.CFG.JOB_COOLDOWN[id] || 0;
+    if (cd) {
+      const r = await App.mutateUser(c => { const at = (c.jobAt || {})[id] || 0; if (serverNow() - at < cd) return false; c.jobAt = c.jobAt || {}; c.jobAt[id] = serverNow(); });
+      if (!r.ok) { render(); return App.toast('Вы ещё отдыхаете после прошлой смены', 'bad'); }
+    }
+    ctx.jobResult = null;
+    if (id === 'wagon') wagonStart(); else if (id === 'memory') memStart(); else { ctx.job = { type: 'safe', secret: L.safeCode(), tries: [], timers: [] }; render(); }
+  }
+
+  async function jobFinish(pay, title, text) {
+    stopJob(); ctx.job = null;
+    pay = Math.min(L.CFG.JOB_MAX, Math.max(0, Math.floor(pay)));
+    if (pay) { await App.addCash(pay); App.toast(`Смена окончена: +${fmt(pay)}`, 'good'); }
+    ctx.jobResult = { title: pay ? `${title}: +${fmt(pay)}` : title, text };
+    if (app === 'job') render();
+  }
+
+  /* лёгкая: ящики */
+  function wagonStart() {
+    ctx.job = { type: 'wagon', left: 20, score: 0, cur: -1, timers: [] };
     render();
     const mark = () => { document.querySelectorAll('.jc').forEach(b => b.classList.remove('on')); const i = L.ri(9); ctx.job.cur = i; const b = $('#jc' + i); if (b) b.classList.add('on'); };
-    mark();
-    let ticks = 0;
-    stopJob();
-    jobTimer = setInterval(async () => {
+    mark(); let ticks = 0; clearInterval(jobTimer);
+    jobTimer = setInterval(() => {
+      if (!ctx.job || ctx.job.type !== 'wagon') return stopJob();
       ticks++;
       if (ticks % 4 === 0) { ctx.job.left--; const t = $('#job-t'); if (t) t.textContent = ctx.job.left; }
-      if (ctx.job.left <= 0) {
-        stopJob(); const earned = ctx.job.score * 2; ctx.job = null;
-        if (earned) { await App.addCash(earned); App.toast(`Смена окончена: +${fmt(earned)}`, 'good'); }
-        else App.toast('Смена окончена, но вы ничего не заработали', 'bad');
-        if (app === 'job') render();
-        return;
-      }
+      if (ctx.job.left <= 0) return jobFinish(L.wagonPay(ctx.job.score), 'Смена окончена', `Разгружено ящиков: ${ctx.job.score}`);
       if (ticks % 3 === 0) mark();
     }, 250);
   }
   function jobHit(i) {
-    if (!ctx.job || ctx.job.cur !== i) return;
-    ctx.job.score++; ctx.job.cur = -1;
+    const j = ctx.job; if (!j || j.type !== 'wagon' || j.cur !== i) return;
+    j.score++; j.cur = -1;
     const b = $('#jc' + i); if (b) b.classList.remove('on');
-    const s = $('#job-s'); if (s) s.textContent = fmt(ctx.job.score * 2);
+    const s = $('#job-s'); if (s) s.textContent = fmt(L.wagonPay(j.score));
+  }
+
+  /* средняя: цепочка цветов */
+  const flash = (n, ms) => { const b = $('#mp' + n); if (!b) return; b.classList.add('on'); setTimeout(() => b.classList.remove('on'), ms); };
+  function memStart() { ctx.job = { type: 'memory', seq: [L.ri(4), L.ri(4)], pos: 0, done: 0, phase: 'show', timers: [] }; memShow(); }
+  function memShow() {
+    const j = ctx.job; if (!j) return;
+    j.phase = 'show'; j.pos = 0; render();
+    j.seq.forEach((n, i) => j.timers.push(setTimeout(() => { if (ctx.job === j) flash(n, 450); }, 700 + i * 700)));
+    j.timers.push(setTimeout(() => { if (ctx.job === j) { j.phase = 'input'; render(); } }, 700 + j.seq.length * 700));
+  }
+  function memPad(i) {
+    const j = ctx.job; if (!j || j.type !== 'memory' || j.phase !== 'input') return;
+    flash(i, 200);
+    if (j.seq[j.pos] !== i) return jobFinish(L.memoryPay(j.done), 'Ошибка', `Ошибка на уровне ${j.done + 1}. Пройдено уровней: ${j.done}`);
+    j.pos++;
+    if (j.pos === j.seq.length) {
+      j.done++;
+      if (j.done >= 12) return jobFinish(L.memoryPay(12), 'Идеально', 'Все 12 уровней пройдены!');
+      j.seq.push(L.ri(4)); j.phase = 'wait'; render();
+      j.timers.push(setTimeout(() => { if (ctx.job === j) memShow(); }, 700));
+    }
+  }
+
+  /* сложная: сейф */
+  function safeTry() {
+    const j = ctx.job; if (!j || j.type !== 'safe') return;
+    const g = (($('#safe-in') || {}).value || '').trim();
+    if (!/^\d{4}$/.test(g) || new Set(g).size !== 4) return App.toast('Введите 4 разные цифры', 'bad');
+    const r = L.safeCheck(j.secret, g); j.tries.push({ g, ...r });
+    if (r.bulls === 4) return jobFinish(L.safePay(j.tries.length), 'Сейф открыт', `Код ${j.secret} угадан с ${j.tries.length}-й попытки!`);
+    if (j.tries.length >= 8) return jobFinish(0, 'Сейф не поддался', `Попытки кончились. Код был ${j.secret}`);
+    render(); const i = $('#safe-in'); if (i) i.focus();
+  }
+  function jobQuit() {
+    const j = ctx.job; if (!j) return;
+    const pay = j.type === 'wagon' ? L.wagonPay(j.score) : j.type === 'memory' ? L.memoryPay(j.done) : 0;
+    jobFinish(pay, 'Смена закончена', j.type === 'safe' ? `Вы сдались. Код был ${j.secret}` : 'Вы ушли с работы.');
   }
 
   /* ---------- Магазин ---------- */
@@ -307,8 +379,11 @@
       case 'ticket': return ticket();
       case 'scratch': if (ctx.ticket) { ctx.ticket.open[+d.i] = true; render(); } return;
       case 'send': return send();
-      case 'jstart': return jobStart();
+      case 'jstart': return jobStart(d.id);
       case 'jhit': return jobHit(+d.i);
+      case 'mpad': return memPad(+d.i);
+      case 'safe-try': return safeTry();
+      case 'jquit': return jobQuit();
       case 'buy-alarm': { const r = await App.mutateUser(c => { if (c.alarm || (c.cash || 0) < L.CFG.ALARM_PRICE) return false; c.cash -= L.CFG.ALARM_PRICE; c.alarm = true; }); r.ok ? App.toast('Сигнализация установлена', 'good') : fail('Не хватает наличных'); return render(); }
       case 'buy-hide': { const r = await App.mutateUser(c => { if (c.hideBought || (c.cash || 0) < L.CFG.HIDE_PRICE) return false; c.cash -= L.CFG.HIDE_PRICE; c.hideBought = true; c.hideOn = true; }); r.ok ? App.toast('Режим «Инкогнито» куплен и включён!', 'good') : fail('Нужно ' + fmt(L.CFG.HIDE_PRICE) + ' наличными'); return render(); }
       case 'hide-toggle': await App.mutateUser(c => { c.hideOn = !c.hideOn; }); return render();
@@ -326,6 +401,7 @@
     if (p === 'home') { app = null; stopJob(); ctx.job = null; return render(); }
     doAction(p, b.dataset);
   });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'safe-in') safeTry(); });
   ph_change();
   function ph_change() { document.addEventListener('change', e => { if (e.target.id === 'pledge-asset') doAction('pick-pledge', {}); }); }
 

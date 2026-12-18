@@ -5,6 +5,9 @@
   const cfg = window.TUZ_CONFIG && window.TUZ_CONFIG.firebaseConfig;
   const useFirebase = !!(cfg && cfg.apiKey && cfg.databaseURL && window.firebase);
 
+  /* Время сервера: часы телефонов и компьютеров расходятся, поэтому все таймеры считаем по серверному */
+  window.__tOff = 0;
+  window.serverNow = () => Date.now() + (window.__tOff || 0);
   const clean = v => v === undefined ? null : v;
   // ключ ника = hex от нижнего регистра (в ключах Firebase нельзя точки и пробелы)
   const hex = s => Array.from(new TextEncoder().encode(s)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -23,6 +26,7 @@
   function makeFirebase() {
     firebase.initializeApp(cfg);
     const fdb = firebase.database();
+    fdb.ref('.info/serverTimeOffset').on('value', sn => { window.__tOff = sn.val() || 0; }); // поправка часов к серверу
     const fauth = firebase.auth();
     const ref = p => fdb.ref(p);
     const DB = {
