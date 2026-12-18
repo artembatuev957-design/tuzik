@@ -122,22 +122,28 @@
   L.REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
   L.rouletteSpin = () => ri(37);
   L.rouletteColor = n => n === 0 ? 'green' : L.REDS.has(n) ? 'red' : 'black';
+  /* Выплаты: красное/чёрное/чёт/нечёт/1–18/19–36 ×2; ряды и дюжины ×3; число ×5; ноль ×10 (на ноле внешние ставки проигрывают) */
   /* ставка: {t:'n'|'red'|'black'|'even'|'odd'|'low'|'high'|'d1'..'d3'|'c1'..'c3', v:число, a:сумма} */
+  /* Коэффициенты (сколько возвращается от ставки, считая саму ставку):
+     красное/чёрное, чёт/нечёт, 1–18, 19–36 — ×2; 12-ки и ряды — ×3; отдельное число — ×5; ZERO — ×10.
+     Выпал 0 — все внешние ставки (цвет, чёт/нечёт, 1–18, 19–36, 12-ки, ряды) проигрывают. */
+  L.ROULETTE_PAY = { outside2: 2, group3: 3, number: 5, zero: 10 };
   L.rouletteMult = function (bet, n) {
+    const P = L.ROULETTE_PAY;
     switch (bet.t) {
-      case 'n': return n === bet.v ? 36 : 0;
-      case 'red': return n && L.REDS.has(n) ? 2 : 0;
-      case 'black': return n && !L.REDS.has(n) ? 2 : 0;
-      case 'even': return n && n % 2 === 0 ? 2 : 0;
-      case 'odd': return n && n % 2 === 1 ? 2 : 0;
-      case 'low': return n >= 1 && n <= 18 ? 2 : 0;
-      case 'high': return n >= 19 ? 2 : 0;
-      case 'd1': return n >= 1 && n <= 12 ? 3 : 0;
-      case 'd2': return n >= 13 && n <= 24 ? 3 : 0;
-      case 'd3': return n >= 25 ? 3 : 0;
-      case 'c1': return n && n % 3 === 1 ? 3 : 0;
-      case 'c2': return n && n % 3 === 2 ? 3 : 0;
-      case 'c3': return n && n % 3 === 0 ? 3 : 0;
+      case 'n': return n === bet.v ? (bet.v === 0 ? P.zero : P.number) : 0;
+      case 'red': return n && L.REDS.has(n) ? P.outside2 : 0;
+      case 'black': return n && !L.REDS.has(n) ? P.outside2 : 0;
+      case 'even': return n && n % 2 === 0 ? P.outside2 : 0;
+      case 'odd': return n && n % 2 === 1 ? P.outside2 : 0;
+      case 'low': return n >= 1 && n <= 18 ? P.outside2 : 0;
+      case 'high': return n >= 19 ? P.outside2 : 0;
+      case 'd1': return n >= 1 && n <= 12 ? P.group3 : 0;
+      case 'd2': return n >= 13 && n <= 24 ? P.group3 : 0;
+      case 'd3': return n >= 25 ? P.group3 : 0;
+      case 'c1': return n && n % 3 === 1 ? P.group3 : 0;
+      case 'c2': return n && n % 3 === 2 ? P.group3 : 0;
+      case 'c3': return n && n % 3 === 0 ? P.group3 : 0;
     }
     return 0;
   };

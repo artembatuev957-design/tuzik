@@ -127,7 +127,7 @@
     if (!tx.committed) return;
     if (r.payout > 0) await App.addCash(r.payout);
     const profit = r.payout - r.bet;
-    banner = { res: r.res, profit, until: serverNow() + 3800, round: s.round };
+    banner = { res: r.res, profit, roulette: mode() === 'roulette', until: serverNow() + 3800, round: s.round };
     setTimeout(() => { if (container && data) draw(); }, 3900);
     if (container) draw();
   }
@@ -394,7 +394,7 @@
     if (root.dataset.mode !== m) {
       root.dataset.mode = m;
       root.innerHTML = '<div class="room-top" id="r-top"></div>' + (m === 'roulette'
-        ? '<div class="table rl"><div class="wheel-row" id="r-wheel"></div><div class="board" id="r-board"></div><div class="seats" id="r-seats"></div><div id="r-note"></div></div>'
+        ? '<div class="table rl"><div class="wheel-row" id="r-wheel"></div><div class="board" id="r-board"></div><div class="rl-legend">Выплаты: цвет, чёт/нечёт, 1–18, 19–36 — <b>×2</b> · 12-ки и ряды — <b>×3</b> · число — <b>×5</b> · ZERO — <b>×10</b></div><div class="seats" id="r-seats"></div><div id="r-note"></div></div>'
         : '<div class="table bj"><div class="dealer" id="r-dealer"></div><div class="seats" id="r-seats"></div><div id="r-note"></div></div>')
         + '<div id="r-ctl"></div><div id="r-over"></div>';
     }
@@ -414,8 +414,15 @@
 
   function overlayHTML(s) {
     const rb = banner && serverNow() < banner.until ? banner : null;
-    return (s.phase === 'countdown' ? `<div class="overlay cd-over"><div class="cd-num" id="cd">${cdNum(s)}</div></div>` : '')
-      + (rb ? `<div class="overlay banner ${rb.res === 'lose' ? 'lose' : rb.res === 'push' ? 'push' : 'win'}"><div class="banner-text">${{ win: 'ПОБЕДА', bj: 'БЛЭКДЖЕК!', push: 'НИЧЬЯ', lose: 'ПОРАЖЕНИЕ' }[rb.res]}</div><div class="banner-sub">${rb.profit > 0 ? '+' + fmt(rb.profit) : rb.profit < 0 ? '−' + fmt(-rb.profit) : 'ставка возвращена'}</div></div>` : '');
+    let h = s.phase === 'countdown' ? `<div class="overlay cd-over"><div class="cd-num" id="cd">${cdNum(s)}</div></div>` : '';
+    if (rb && rb.roulette) {
+      /* рулетка: без слов «победа/поражение», только сколько заработал или проиграл */
+      const pr = rb.profit, cls = pr > 0 ? 'win' : pr < 0 ? 'lose' : 'push';
+      h += `<div class="overlay banner ${cls}"><div class="banner-text">${pr > 0 ? '+' + fmt(pr) : pr < 0 ? '−' + fmt(-pr) : '±' + fmt(0)}</div></div>`;
+    } else if (rb) {
+      h += `<div class="overlay banner ${rb.res === 'lose' ? 'lose' : rb.res === 'push' ? 'push' : 'win'}"><div class="banner-text">${{ win: 'ПОБЕДА', bj: 'БЛЭКДЖЕК!', push: 'НИЧЬЯ', lose: 'ПОРАЖЕНИЕ' }[rb.res]}</div><div class="banner-sub">${rb.profit > 0 ? '+' + fmt(rb.profit) : rb.profit < 0 ? '−' + fmt(-rb.profit) : 'ставка возвращена'}</div></div>`;
+    }
+    return h;
   }
   const cdNum = s => Math.min(3, Math.max(1, Math.ceil((s.endsAt - serverNow()) / 1000)));
 
@@ -431,7 +438,9 @@
       <div class="seat-head">${App.avatar(p.avatar, 34)}<div><div class="nm">${esc(p.nick)}${uid === data.meta.host ? ' <small title="хост (раздаёт карты)">👑</small>' : ''}</div><div class="bl">${money(p, p.cash || 0)}</div></div>${voted ? '<span class="vote-ok" title="готов">✔</span>' : ''}</div>
       ${bet ? `<div class="bet-tag">ставка ${hid ? '🙈' : fmt(bet)}</div>` : ''}
       ${extra || ''}
-      ${r ? `<div class="res-tag ${r.res}">${RES[r.res]} ${hid ? '' : diff > 0 ? '+' + fmt(diff) : diff < 0 ? '−' + fmt(-diff) : ''}</div>` : ''}
+      ${r ? (mode() === 'roulette'
+        ? `<div class="res-tag ${diff > 0 ? 'win' : diff < 0 ? 'lose' : 'push'}">${hid ? '' : diff > 0 ? '+' + fmt(diff) : diff < 0 ? '−' + fmt(-diff) : '±' + fmt(0)}</div>`
+        : `<div class="res-tag ${r.res}">${RES[r.res]} ${hid ? '' : diff > 0 ? '+' + fmt(diff) : diff < 0 ? '−' + fmt(-diff) : ''}</div>`) : ''}
     </div>`;
   }
 
@@ -482,11 +491,12 @@
     const cell = (t, v, label, cls) => `<button class="rc ${cls || ''}" data-r="rbet" data-b="${t}:${v === undefined ? '' : v}">${label}${on(t, v)}</button>`;
     let nums = '';
     for (let row = 3; row >= 1; row--) for (let col = 0; col < 12; col++) { const n = col * 3 + row; nums += cell('n', n, n, 'n ' + L.rouletteColor(n)); }
-    return `<button class="rc zero" data-r="rbet" data-b="n:0">0${on('n', 0)}</button>
+    return `<button class="rc zero" data-r="rbet" data-b="n:0">0<small>×10</small>${on('n', 0)}</button>
       <div class="nums">${nums}</div>
       <div class="cols">${cell('c3', undefined, '2:1')}${cell('c2', undefined, '2:1')}${cell('c1', undefined, '2:1')}</div>
       <div class="dozens">${cell('d1', undefined, '1-я 12')}${cell('d2', undefined, '2-я 12')}${cell('d3', undefined, '3-я 12')}</div>
-      <div class="outs">${cell('low', undefined, '1–18')}${cell('even', undefined, 'Чёт')}${cell('red', undefined, '◆ Красное', 'red')}${cell('black', undefined, '◆ Чёрное', 'black')}${cell('odd', undefined, 'Нечёт')}${cell('high', undefined, '19–36')}</div>`;
+      <div class="outs">${cell('low', undefined, '1–18')}${cell('even', undefined, 'Чёт')}${cell('red', undefined, '◆ Красное', 'red')}${cell('black', undefined, '◆ Чёрное', 'black')}${cell('odd', undefined, 'Нечёт')}${cell('high', undefined, '19–36')}</div>
+      <div class="legend"><b>×2</b> красное · чёрное · чёт · нечёт · 1–18 · 19–36 &nbsp;|&nbsp; <b>×3</b> ряды (2:1) и блоки по 12 &nbsp;|&nbsp; <b>×5</b> число &nbsp;|&nbsp; <b>×10</b> ноль</div>`;
   }
 
   function drawControls(s, act, solo) {

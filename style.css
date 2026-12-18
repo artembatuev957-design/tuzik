@@ -204,3 +204,7 @@ button,.rc,.chipbtn{touch-action:manipulation;-webkit-user-select:none;user-sele
 .mp.on{opacity:1;transform:scale(1.06);box-shadow:0 0 22px #fff9;border-color:#fff}
 .safe-hist{margin:8px 0;text-align:left}.safe-hist .row b{font:600 18px Oswald,sans-serif;letter-spacing:.2em}
 html{background:#07140f}
+
+.board .legend{grid-column:1/-1;text-align:center;color:var(--muted);font-size:12.5px;margin-top:6px}.board .legend b{color:var(--gold)}
+.zero small{display:block;font:600 10px Rubik,sans-serif;color:var(--gold)}
+.rl-legend{text-align:center;color:var(--muted);font-size:13px;margin:10px 0 2px}.rl-legend b{color:var(--gold)}
