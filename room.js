@@ -9,6 +9,7 @@
   let container = null, wheelNum = null, customAmt = '';
 
   const me = () => App.S.uid;
+  const effLuck = uid => L.effLuck((pls()[uid] || {}).luck, App.S.publicLuck);   // удача хоста учитывает общую и личную
   const base = () => 'rooms/' + code;
   const st = () => (data && data.state) || {};
   const pls = () => (data && data.players) || {};
@@ -41,7 +42,7 @@
     Room.leave(true);
     code = c; data = null; deck = null; deckRound = -1; banner = null; settling = -1; pendingAct = false;
     const u = App.S.user;
-    await DB.set(base() + '/players/' + me(), { nick: u.nick, avatar: u.avatar, seen: serverNow(), cash: u.cash || 0, hide: !!u.hideOn, joined: serverNow() });
+    await DB.set(base() + '/players/' + me(), { nick: u.nick, avatar: u.avatar, seen: serverNow(), cash: u.cash || 0, hide: !!u.hideOn, luck: u.luck || 0, joined: serverNow() });
     lastMirror = '';
     unsub = DB.on(base(), v => onData(v));
     timers.push(setInterval(() => hostTick(), 300));
@@ -76,8 +77,8 @@
   /* зеркало баланса для остальных игроков */
   Room.onUserChange = function () {
     if (!code || !App.S.user) return;
-    const u = App.S.user, key = (u.cash || 0) + '|' + !!u.hideOn;
-    if (key !== lastMirror) { lastMirror = key; DB.update(base() + '/players/' + me(), { cash: u.cash || 0, hide: !!u.hideOn }); }
+    const u = App.S.user, key = (u.cash || 0) + '|' + !!u.hideOn + '|' + (u.luck || 0) + '|' + JSON.stringify(u.avatar);
+    if (key !== lastMirror) { lastMirror = key; DB.update(base() + '/players/' + me(), { cash: u.cash || 0, hide: !!u.hideOn, luck: u.luck || 0, avatar: u.avatar }); }
     if (container && data) draw();
   };
 
@@ -177,6 +178,8 @@
     }
   }
 
+  const tableLuck = ids => ids.length ? ids.reduce((x, u) => x + effLuck(u), 0) / ids.length : 0;
+
   async function dealBlackjack() {
     const s = st(), now = serverNow();
     const bets = data.bets || {};
@@ -184,8 +187,9 @@
     if (!bettors.length) return DB.update(base(), { 'state/phase': 'wait', 'state/votes': null, 'state/note': 'Никто не поставил — раунд пропущен' });
     deck = L.newShoe(4); deckRound = s.round;
     const hands = {};
-    for (const u of bettors) hands[u] = { cards: [deck.pop(), deck.pop()], bet: bets[u].total, status: 'playing' };
-    const dealer = { cards: [deck.pop(), deck.pop()] };
+    for (const u of bettors) { const lu = effLuck(u), c = []; c.push(L.drawCardLuck(deck, c, lu)); c.push(L.drawCardLuck(deck, c, lu)); hands[u] = { cards: c, bet: bets[u].total, status: 'playing' }; }
+    const dl = -tableLuck(bettors), dcs = []; dcs.push(L.drawCardLuck(deck, dcs, dl)); dcs.push(L.drawCardLuck(deck, dcs, dl));
+    const dealer = { cards: dcs };
     for (const u of bettors) if (L.isBJ(hands[u].cards)) hands[u].status = 'bj';
     const allDone = bettors.every(u => hands[u].status !== 'playing');
     await DB.update(base(), {
@@ -208,7 +212,7 @@
       if (a.type === 'stand') h.status = 'stand';
       else if (a.type === 'hit' || (a.type === 'double' && h.cards.length === 2)) {
         if (a.type === 'double') h.bet *= 2;
-        h.cards.push(deck.pop());
+        h.cards.push(L.drawCardLuck(deck, h.cards, effLuck(a.uid)));
         const t = L.handValue(h.cards).total;
         h.status = t > 21 ? 'bust' : (t === 21 || a.type === 'double') ? 'stand' : 'playing';
       }
@@ -234,7 +238,7 @@
     const hands = s.hands || {};
     const needs = Object.values(hands).some(h => h.status === 'stand');
     if (needs && L.dealerShouldHit(dc)) {
-      dc.push(deck.pop());
+      dc.push(L.drawCardLuck(deck, dc, -tableLuck(Object.keys(hands).filter(u => hands[u].status === 'stand'))));
       return DB.update(base(), { 'state/dealer/cards': dc, 'secret/deck': deck, 'state/nextAt': now + 950 });
     }
     const results = {};
@@ -250,7 +254,7 @@
     const bets = data.bets || {};
     const any = Object.keys(bets).some(u => (bets[u].total || 0) >= C().MIN_BET && pls()[u]);
     if (!any) return DB.update(base(), { 'state/phase': 'wait', 'state/votes': null, 'state/note': 'Никто не поставил — раунд пропущен' });
-    const n = L.rouletteSpin(), now = serverNow();
+    const n = L.rouletteSpinLuck(Object.keys(bets).filter(u => (bets[u].total || 0) >= C().MIN_BET && pls()[u]).map(u => ({ luck: effLuck(u), list: window.arr(bets[u].list), bet: bets[u].total }))), now = serverNow();
     return DB.update(base(), { 'state/phase': 'spinning', 'state/spin': { n, at: now }, 'state/nextAt': now + 5500, 'state/note': null });
   }
   async function finishRoulette() {
@@ -372,7 +376,7 @@
     const now = Date.now();
     if (!(key in seenAt)) seenAt[key] = now + (i || 0) * 80;
     const el = now - seenAt[key];
-    const anim = el < 450 ? `animation-delay:${-el}ms` : 'animation:none';
+    const anim = (el < 450 && App.cfg.anim) ? `animation-delay:${-el}ms` : 'animation:none';
     return `<div class="pcard ${'HD'.includes(L.suit(c)) ? 'red' : ''}" style="${anim}"><span>${L.rank(c)}</span><i>${SUIT[L.suit(c)]}</i></div>`;
   }
   const hideMoney = p => p && p.hide;

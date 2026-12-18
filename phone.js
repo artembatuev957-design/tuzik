@@ -9,14 +9,18 @@
 
   const APPS = [
     ['bank', '🏦', 'Туз-Банк'], ['assets', '🏠', 'Имущество'], ['slots', '🎰', 'Слоты'], ['lottery', '🎟️', 'Лотерея'],
-    ['transfer', '💸', 'Переводы'], ['job', '🛠️', 'Подработка'], ['shop', '🛒', 'Магазин'], ['sms', '💬', 'СМС']
+    ['transfer', '💸', 'Переводы'], ['job', '🛠️', 'Подработка'], ['shop', '🛒', 'Магазин'], ['sms', '💬', 'СМС'], ['settings', '⚙️', 'Настройки']
   ];
+  const myLuck = () => L.effLuck(U().luck, App.S.publicLuck);
   const locked = u => new Set(Object.values(u.loans || {}).filter(l => l.kind === 'pledge').map(l => l.asset));
   const dur = ms => { const m = Math.round(Math.abs(ms) / 60000); if (m < 60) return m + ' мин'; const h = Math.floor(m / 60); return h < 24 ? h + ' ч ' + (m % 60) + ' мин' : Math.floor(h / 24) + ' дн ' + (h % 24) + ' ч'; };
   const imgBox = a => `<div class="aimg"><span>${a.emoji}</span><img src="${a.id}.webp" alt="" onerror="this.remove()"></div>`;
 
   let sig = '';
   Phone.toggle = function () { open = !open; el().hidden = !open; document.body.classList.toggle('phone-open', open); sig = ''; if (open) render(); else stopJob(); };
+  Phone.close = function () { if (open) Phone.toggle(); };
+  Phone.refresh = () => render();
+  Phone.go = a => { app = a; ctx.job = null; stopJob(); if (!open) { open = true; el().hidden = false; document.body.classList.add('phone-open'); } render(); };
   Phone.onUser = function () {
     const u = U(); if (!open || !u) return;
     const s = JSON.stringify([u.cash, u.deposit, u.assets, u.loans, u.alarm, u.hideBought, u.hideOn, App.S.sms.length, App.S.sms.filter(m => !m.read).length]);
@@ -39,11 +43,11 @@
 
   function render() {
     const u = U(); if (!u || !open) return;
-    const fn = { bank, assets, slots, lottery, transfer, job, shop, sms }[app];
+    const fn = { bank, assets, slots, lottery, transfer, job, shop, sms, settings, dev: u2 => window.Dev.view(u2) }[app];
     if (!app) {
       const unread = App.S.sms.filter(m => !m.read).length;
       el().innerHTML = frame('Телефон', `<div class="ph-grid">${APPS.map(([id, ic, nm]) => `<button class="ph-app" data-app="${id}"><span class="ic">${ic}${id === 'sms' && unread ? `<i class="badge">${unread}</i>` : ''}</span>${nm}</button>`).join('')}</div>`);
-    } else el().innerHTML = frame(APPS.find(a => a[0] === app)[2], fn(u));
+    } else el().innerHTML = frame(app === 'dev' ? 'Служебное' : APPS.find(a => a[0] === app)[2], fn(u));
   }
 
   /* ---------- Банк ---------- */
@@ -104,7 +108,7 @@
     const bet = ctx.slotBet || L.SLOT_BETS[0];
     const ok = await App.addCash(-bet);
     if (!ok.ok) { busy = false; return App.toast('Недостаточно денег', 'bad'); }
-    const res = L.slotSpin(), mult = L.slotMult(res);
+    const res = L.slotSpinLuck(myLuck()), mult = L.slotMult(res);
     ctx.slotMsg = '';
     const t0 = Date.now(), syms = L.SLOT_SYMS.map(s => s.s);
     const iv = setInterval(() => {
@@ -139,7 +143,7 @@
     const price = L.CFG.TICKET_PRICE;
     const ok = await App.addCash(-price);
     if (!ok.ok) { busy = false; return App.toast('Недостаточно денег', 'bad'); }
-    const mult = L.lotteryDraw();
+    const mult = L.lotteryDrawLuck(myLuck());
     const fill = ['💣', '🍀', '❌', '🎲', '🔔', '🍋'];
     let cells;
     if (mult) { cells = Array.from({ length: 6 }, () => fill[L.ri(fill.length)]); const idx = [0, 1, 2, 3, 4, 5].sort(() => L.rnd() - 0.5).slice(0, 3); idx.forEach(i => cells[i] = '×' + mult); }
@@ -309,6 +313,25 @@
       <div class="muted small">Оплата — наличными. Деньги со счёта в банке сначала снимите.</div>`;
   }
 
+  /* ---------- Настройки ---------- */
+  const AV_E = ['🦊', '🐼', '🦁', '🐯', '🐸', '🐙', '🦄', '🐲', '🦉', '🐧', '🐺', '🦈', '🤖', '👻', '👽', '🎩', '😎', '🤠', '🥷', '🧛', '🧙', '🃏', '💀', '🔥'];
+  const AV_C = ['#e0b84c', '#d9534f', '#3fa7d6', '#59c27a', '#b36ae2', '#ee8a3a', '#e86aa6', '#9aa5b1'];
+  function settings(u) {
+    const av = ctx.av || u.avatar || { e: '🙂', c: '#9aa5b1' };
+    const tog = (key, label, hint) => `<div class="row set-row"><div><b>${label}</b><div class="muted small">${hint}</div></div><button class="switch ${App.cfg[key] ? 'on' : ''}" data-p="set-toggle" data-k="${key}" aria-label="${label}"><i></i></button></div>`;
+    return `<div class="p-card"><h4>Аватар</h4>
+        <div class="center">${App.avatar(av, 56)}</div>
+        <div class="av-grid ph-av">${AV_E.map(e => `<button data-p="av-e" data-v="${e}" class="${av.e === e ? 'act' : ''}">${e}</button>`).join('')}</div>
+        <div class="av-colors">${AV_C.map(c => `<button data-p="av-c" data-v="${c}" style="background:${c}" class="${av.c === c ? 'act' : ''}"></button>`).join('')}</div>
+        <button class="btn small gold" data-p="av-save" style="margin-top:8px">Сохранить аватар</button></div>
+      <div class="p-card"><h4>Интерфейс</h4>
+        ${tog('anim', 'Анимация карт', 'Карты «вылетают» при раздаче')}
+        ${tog('toasts', 'Всплывающие подсказки', 'Короткие уведомления сверху (ошибки показываются всегда)')}
+        ${u.hideBought ? `<div class="row set-row"><div><b>Инкогнито</b><div class="muted small">Прятать баланс и ставки от других</div></div><button class="switch ${u.hideOn ? 'on' : ''}" data-p="hide-toggle" aria-label="Инкогнито"><i></i></button></div>` : ''}</div>
+      <div class="p-card"><h4>Об игре</h4><div class="muted small">Туз-Банк · онлайн-блэкджек с друзьями</div>
+        <div class="muted small ver" data-p="ver">Версия 1.6.0</div></div>`;
+  }
+
   /* ---------- СМС ---------- */
   function sms() {
     const list = App.S.sms;
@@ -395,6 +418,11 @@
       case 'buy-alarm': { const r = await App.mutateUser(c => { if (c.alarm || (c.cash || 0) < L.CFG.ALARM_PRICE) return false; c.cash -= L.CFG.ALARM_PRICE; c.alarm = true; }); r.ok ? App.toast('Сигнализация установлена', 'good') : fail('Не хватает наличных'); return render(); }
       case 'buy-hide': { const r = await App.mutateUser(c => { if (c.hideBought || (c.cash || 0) < L.CFG.HIDE_PRICE) return false; c.cash -= L.CFG.HIDE_PRICE; c.hideBought = true; c.hideOn = true; }); r.ok ? App.toast('Режим «Инкогнито» куплен и включён!', 'good') : fail('Нужно ' + fmt(L.CFG.HIDE_PRICE) + ' наличными'); return render(); }
       case 'hide-toggle': await App.mutateUser(c => { c.hideOn = !c.hideOn; }); return render();
+      case 'av-e': ctx.av = { ...(ctx.av || u.avatar), e: d.v }; return render();
+      case 'av-c': ctx.av = { ...(ctx.av || u.avatar), c: d.v }; return render();
+      case 'av-save': { const av = ctx.av || u.avatar; await App.mutateUser(c => { c.avatar = av; }); ctx.av = null; App.toast('Аватар сохранён', 'good'); return render(); }
+      case 'set-toggle': App.cfg[d.k] = !App.cfg[d.k]; App.saveCfg(); return render();
+      case 'ver': if (window.Dev) Dev.tap(); return;
       case 'sms-clear': await DB.remove('users/' + App.S.uid + '/sms'); return;
     }
   }
@@ -407,6 +435,7 @@
     const p = b.dataset.p;
     if (p === 'close') { Phone.toggle(); return; }
     if (p === 'home') { app = null; stopJob(); ctx.job = null; return render(); }
+    if (p.startsWith('dev-')) return window.Dev && Dev.action(p, b.dataset);
     doAction(p, b.dataset);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'safe-in') safeTry(); });

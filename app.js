@@ -9,6 +9,11 @@
   const fmt = n => '$' + Math.round(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ');
   const clone = o => JSON.parse(JSON.stringify(o));
   App.esc = esc; App.fmt = fmt;
+  /* настройки интерфейса (хранятся только в этом браузере) */
+  App.cfg = { anim: true, toasts: true };
+  try { Object.assign(App.cfg, JSON.parse(localStorage.getItem('tuz_cfg') || '{}')); } catch (e) { /* ignore */ }
+  App.saveCfg = () => { try { localStorage.setItem('tuz_cfg', JSON.stringify(App.cfg)); } catch (e) { /* ignore */ } };
+  S.publicLuck = 0; S.banned = false;
 
   const AV_EMOJI = ['🦊', '🐼', '🦁', '🐯', '🐸', '🐙', '🦄', '🐲', '🦉', '🐧', '🐺', '🦈', '🤖', '👻', '👽', '🎩', '😎', '🤠', '🥷', '🧛', '🧙', '🃏', '💀', '🔥'];
   const AV_COLOR = ['#e0b84c', '#d9534f', '#3fa7d6', '#59c27a', '#b36ae2', '#ee8a3a', '#e86aa6', '#9aa5b1'];
@@ -19,6 +24,7 @@
 
   /* ---------- уведомления и окна ---------- */
   App.toast = function (msg, kind) {
+    if (!App.cfg.toasts && kind !== 'bad') return;
     const t = document.createElement('div');
     t.className = 'toast ' + (kind || '');
     t.textContent = msg;
@@ -72,11 +78,13 @@
     S.unsubs.push(DB.on('users/' + uid + '/sms', v => { S.sms = Object.entries(v || {}).map(([k, m]) => ({ k, ...m })).sort((a, b) => b.ts - a.ts); renderHeader(); if (window.Phone) Phone.onUser(); }));
     S.unsubs.push(DB.on('users/' + uid + '/inbox', processInbox));
     S.unsubs.push(DB.on('roomIndex', v => { S.rooms = v || {}; if (S.screen === 'lobby') renderRoomList(); }));
+    S.unsubs.push(DB.on('config/luck', v => { S.publicLuck = +v || 0; }));
+    S.unsubs.push(DB.on('bans/' + uid, b => { S.banned = !!b; applyBan(); }));
   }
   function stopSession() {
     S.unsubs.forEach(f => f()); S.unsubs = [];
     clearInterval(S.tick); S.tick = null;
-    S.uid = null; S.user = null; S.sms = [];
+    S.uid = null; S.user = null; S.sms = []; S.banned = false; if (window.Dev) Dev.lock();
     if (window.Room) Room.leave(true);
   }
   function onFirstUser() {
@@ -100,6 +108,8 @@
         await App.addCash(item.amount);
         await App.sms(`${item.fromNick} перевёл(а) вам ${fmt(item.amount)}${item.comment ? ' — «' + item.comment + '»' : ''}`, item.fromNick);
         App.toast(`💸 Перевод от ${item.fromNick}: ${fmt(item.amount)}`, 'good');
+      } else if (item.type === 'event' && item.ev) {
+        await applyEvent(item.ev);
       }
     }
   }
@@ -123,11 +133,15 @@
 
   async function runEvent() {
     const ev = L.rollEvent(S.user);
-    if (!ev) return;
+    if (ev) applyEvent(ev);
+  }
+  App.applyEvent = applyEvent;
+  async function applyEvent(ev) {
     let title, text, cls;
     if (ev.type === 'robbery') {
+      const pct = Math.min(1, Math.max(0, +ev.pct || 0.2));
       const r = await App.mutateUser(u => {
-        let loss = Math.floor((u.cash || 0) * ev.pct);
+        let loss = Math.floor((u.cash || 0) * pct);
         if (u.alarm) loss = Math.floor(loss * 0.25);
         if ((u.cash || 0) < 20) loss = 0;
         u.cash -= loss;
@@ -140,8 +154,8 @@
       App.sms(loss ? `Ограбление! Потеряно ${fmt(loss)}.` : 'Ограбление, но вы ничего не потеряли.', 'Полиция');
     } else {
       const r = await App.mutateUser(u => {
-        if (ev.asset) { u.assets = u.assets || {}; if (u.assets[ev.asset]) return { cash: 0 }; u.assets[ev.asset] = true; return { asset: ev.asset }; }
-        u.cash = (u.cash || 0) + ev.cash; return { cash: ev.cash };
+        if (ev.asset && L.asset(ev.asset)) { u.assets = u.assets || {}; if (u.assets[ev.asset]) return { cash: 0 }; u.assets[ev.asset] = true; return { asset: ev.asset }; }
+        const cash = Math.max(0, Math.floor(+ev.cash || 0)); u.cash = (u.cash || 0) + cash; return { cash };
       });
       if (!r.ok) return;
       title = '💌 НАСЛЕДСТВО!'; cls = 'good';
@@ -205,10 +219,12 @@
 
   /* ---------- экраны ---------- */
   function show(screen) {
+    if (S.banned && screen !== 'auth') screen = 'banned';
     S.screen = screen;
     $('#app').dataset.screen = screen;
     if (screen !== 'room' && window.Room) Room.leave();
-    if (screen === 'auth') renderAuth();
+    if (screen === 'banned') { if (window.Room) Room.leave(true); if (window.Phone) Phone.close(); $('#view').innerHTML = `<div class="card auth"><h1>🚫 Доступ закрыт</h1><p class="sub">Ваш аккаунт заблокирован администратором.</p><div class="center"><button class="btn" data-act="logout">Выйти</button></div></div>`; }
+    else if (screen === 'auth') renderAuth();
     else if (screen === 'lobby') renderLobby();
     else if (screen === 'room') Room.render($('#view'));
     renderHeader();
@@ -217,7 +233,7 @@
 
   function renderHeader() {
     const h = $('#header');
-    if (!S.uid || !S.user) { h.innerHTML = `<div class="logo">♠ Туз-Банк</div>`; $('#phone-btn').hidden = true; return; }
+    if (!S.uid || !S.user || S.banned) { h.innerHTML = `<div class="logo">♠ Туз-Банк</div>`; $('#phone-btn').hidden = true; return; }
     const u = S.user;
     const unread = S.sms.filter(m => !m.read).length;
     h.innerHTML = `
@@ -231,6 +247,13 @@
     const pb = $('#phone-btn');
     pb.hidden = false;
     pb.innerHTML = `📱${unread ? `<i class="badge">${unread}</i>` : ''}`;
+  }
+
+  function applyBan() {
+    if (!S.uid || !S.user) return;
+    if (S.banned) show('banned');
+    else if (S.screen === 'banned') show('lobby');
+    renderHeader();
   }
 
   /* --- авторизация --- */

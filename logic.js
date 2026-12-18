@@ -229,5 +229,44 @@
   /* открыл с N-й попытки из 8: 1-я = $5000, 8-я = $650 */
   L.safePay = attempt => capJob(Math.round(5000 * (9 - attempt) / 8 / 50) * 50);
 
+  /* ---------- «удача» (режим разработчика) ----------
+     luck от -1 до +1: плюс — игроку везёт чаще, минус — реже. 0 — честная игра. */
+  L.effLuck = (personal, pub) => Math.max(-100, Math.min(100, (+personal || 0) + (+pub || 0))) / 100;
+  /* выбрать лучший (luck>0) или худший (luck<0) из кандидатов с вероятностью |luck|, иначе — первый (случайный) */
+  function luckChoose(cands, score, luck) {
+    if (!luck || rnd() >= Math.abs(luck)) return cands[0];
+    let best = [cands[0]], bs = score(cands[0]);
+    for (let i = 1; i < cands.length; i++) {
+      const sc = score(cands[i]) * Math.sign(luck), cmp = bs * Math.sign(luck);
+      if (sc > cmp) { best = [cands[i]]; bs = score(cands[i]); } else if (sc === cmp) best.push(cands[i]);
+    }
+    return best[ri(best.length)];
+  }
+  L.slotSpinLuck = luck => luckChoose(Array.from({ length: 8 }, () => L.slotSpin()), L.slotMult, luck);
+  L.lotteryDrawLuck = luck => luckChoose(Array.from({ length: 5 }, () => L.lotteryDraw()), m => m, luck);
+  /* взять карту из колоды для руки cards: luck>0 — выгодную держателю руки, luck<0 — невыгодную */
+  L.drawCardLuck = function (deck, cards, luck) {
+    if (!luck || rnd() >= Math.abs(luck)) return deck.pop();
+    const n = Math.min(6, deck.length), idx = [];
+    for (let i = 0; i < n; i++) idx.push(deck.length - 1 - i);
+    const score = i => { const t = L.handValue((cards || []).concat(deck[i])).total; return t > 21 ? -1 : t; };
+    let bi = idx[0];
+    for (const i of idx) if (score(i) * Math.sign(luck) > score(bi) * Math.sign(luck)) bi = i;
+    return deck.splice(bi, 1)[0];
+  };
+  /* рулетка: bettors = [{luck, list:[{t,v,a}], bet}] — с вероятностью среднего |luck| выбираем исход в пользу/против игроков */
+  L.rouletteSpinLuck = function (bettors) {
+    const act = (bettors || []).filter(b => b.luck);
+    if (!act.length) return L.rouletteSpin();
+    const q = act.reduce((x, b) => x + Math.abs(b.luck), 0) / act.length;
+    if (rnd() >= q) return L.rouletteSpin();
+    let bestN = [], bs = -Infinity;
+    for (let n = 0; n < 37; n++) {
+      const sc = act.reduce((x, b) => x + b.luck * (L.roulettePayout(b.list, n) - b.bet), 0);
+      if (sc > bs + 1e-9) { bs = sc; bestN = [n]; } else if (Math.abs(sc - bs) <= 1e-9) bestN.push(n);
+    }
+    return bestN[ri(bestN.length)];
+  };
+
   return L;
 });
